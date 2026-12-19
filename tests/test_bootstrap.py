@@ -38,3 +38,25 @@ def test_the_seeded_state_has_the_screens_the_demo_needs(env):
     assert "awaiting_review" in states
     assert "quarantined" in states
     assert "needs_ocr" in states
+
+
+def test_serve_seeds_with_stub_even_when_config_says_gemini(env, monkeypatch):
+    from dataclasses import replace
+    import uvicorn
+    from scripts import serve
+
+    gemini_cfg = replace(env.settings, extractor="gemini")
+    seen = {}
+
+    def fake_seed(cfg):
+        seen["extractor"] = cfg.extractor
+        return {"seeded": True}
+
+    monkeypatch.setattr("app.config.settings", lambda: gemini_cfg)
+    monkeypatch.setattr("app.bootstrap.seed_if_empty", fake_seed)
+    monkeypatch.setattr(uvicorn, "run", lambda *a, **kw: seen.setdefault("uvicorn_port", kw.get("port")))
+
+    assert serve.main() == 0
+    assert seen["extractor"] == "stub"
+    assert gemini_cfg.extractor == "gemini"
+    assert seen["uvicorn_port"] == 8099

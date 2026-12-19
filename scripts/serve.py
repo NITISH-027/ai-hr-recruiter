@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import os
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -24,7 +25,7 @@ def main() -> int:
     config = settings()
     if os.environ.get("SHORTLIST_AUTOSEED", "1").strip() != "0":
         try:
-            print("bootstrap:", seed_if_empty(config))
+            print("bootstrap:", seed_if_empty(replace(config, extractor="stub")))
         except Exception as exc:  # a failed seed must not stop the server starting
             print(f"bootstrap failed, serving anyway: {type(exc).__name__}: {exc}")
 

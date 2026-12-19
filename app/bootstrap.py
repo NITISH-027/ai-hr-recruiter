@@ -94,17 +94,41 @@ def seed_if_empty(settings: Settings) -> dict:
             counts["failed"] += 1
             print(f"bootstrap: {filename}: {type(exc).__name__}: {exc}")
 
-    # One finished run over the seeded batch, so the run view has something real
-    # on a bare URL. It goes through the same planner and executor as any other,
-    # and it runs after every file has committed: a run cannot plan over rows that
-    # are still inside the seeding transaction.
+    # Seed a prior run (answered) + a current run over the unusual batch so the
+    # bare URL shows: a non-default plan (request_ocr + escalate_to_reviewer),
+    # the carry-forward memory line, and a critic revision in the log.
     from . import agent
     try:
         with database.tx() as conn:
+            prior = agent.create_run(
+                conn, role_id=ROLE,
+                goal="Initial screening pass for this role",
+            )
+            prior_exec = agent.execute(conn, run_id=prior["id"], model=model, actor="bootstrap")
+            first_q = True
+            while prior_exec["status"] == "waiting_for_answer":
+                q = next(x for x in prior_exec["questions"] if not x["answer"])
+                reason = ("Candidate mentions Postgres in production; keep level"
+                          if first_q else "")
+                first_q = False
+                agent.questions.answer(
+                    conn, run_id=prior["id"], question_id=q["id"],
+                    answer_kind="evidences", text=reason, reviewer="bootstrap",
+                )
+                prior_exec = agent.execute(conn, run_id=prior["id"], model=model, actor="bootstrap")
+
             run = agent.create_run(
                 conn, role_id=ROLE,
-                goal="Screen this batch for the role and draft the outreach for the top of the list")
+                goal="shortlist 3 for this role",
+            )
             finished = agent.execute(conn, run_id=run["id"], model=model, actor="bootstrap")
+            while finished["status"] == "waiting_for_answer":
+                q = next(x for x in finished["questions"] if not x["answer"])
+                agent.questions.answer(
+                    conn, run_id=run["id"], question_id=q["id"],
+                    answer_kind="evidences", text="", reviewer="bootstrap",
+                )
+                finished = agent.execute(conn, run_id=run["id"], model=model, actor="bootstrap")
         counts["run"] = finished["status"]
     except Exception as exc:
         counts["run"] = f"failed: {type(exc).__name__}"

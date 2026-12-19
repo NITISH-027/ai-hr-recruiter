@@ -83,6 +83,62 @@ def extract_rule(reason: str, criterion_id: str, level: int) -> dict | None:
     return {"criterion_id": criterion_id, "kind": kind, "keyword": keyword, "level": int(level)}
 
 
+def extract_rule_with_model(
+    reason: str,
+    criterion_id: str,
+    level: int,
+    *,
+    api_key: str | None = None,
+    model_id: str | None = None,
+) -> dict | None:
+    """Try deterministic rule extraction first; fall back to bounded Gemini extraction if key is set."""
+    rule = extract_rule(reason, criterion_id, level)
+    if rule is not None:
+        return rule
+    import os
+    key = (api_key if api_key is not None else os.environ.get("GEMINI_API_KEY", "")).strip()
+    if not key or len((reason or "").strip()) < 8:
+        return None
+    chosen_model = (model_id or os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite")).strip()
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{chosen_model}:generateContent?key={key}"
+    body = {
+        "systemInstruction": {"parts": [{"text": (
+            "Extract a generalizable 1-to-3 word keyword rule from a recruiter's reason. "
+            "The keyword MUST appear verbatim (case-insensitive) in the reason."
+        )}]},
+        "contents": [{"role": "user", "parts": [{"text": reason}]}],
+        "generationConfig": {
+            "temperature": 0,
+            "responseMimeType": "application/json",
+            "responseSchema": {
+                "type": "OBJECT",
+                "properties": {
+                    "kind": {"type": "STRING", "enum": ["presence", "absence"]},
+                    "keyword": {"type": "STRING"},
+                },
+                "required": ["kind", "keyword"],
+            },
+        },
+    }
+    try:
+        import httpx
+        import json
+        with httpx.Client(timeout=15.0) as client:
+            resp = client.post(url, json=body)
+            resp.raise_for_status()
+            payload = json.loads(resp.json()["candidates"][0]["content"]["parts"][0]["text"])
+        kw = _clean(str(payload.get("keyword") or ""))
+        kind = str(payload.get("kind") or "").strip().lower()
+        words = kw.split()
+        if not kw or len(words) > 3 or kw in STOP or kind not in ("presence", "absence"):
+            return None
+        if kw not in reason.lower():
+            return None
+        return {"criterion_id": criterion_id, "kind": kind, "keyword": kw, "level": int(level)}
+    except Exception:
+        return None
+
+
 def _id(prefix: str) -> str:
     return f"{prefix}-{secrets.token_hex(8)}"
 

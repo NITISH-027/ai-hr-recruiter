@@ -23,6 +23,50 @@ from ..timeutil import iso
 MAX_QUESTIONS = 3
 
 
+def refine_question_text(
+    template_text: str,
+    pair: dict,
+    *,
+    api_key: str | None = None,
+    model_id: str | None = None,
+) -> str:
+    """Optionally refine a clarification question using Gemini when configured."""
+    import os
+    key = (api_key if api_key is not None else os.environ.get("GEMINI_API_KEY", "")).strip()
+    if not key:
+        return template_text
+    chosen_model = (model_id or os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite")).strip()
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{chosen_model}:generateContent?key={key}"
+    body = {
+        "systemInstruction": {"parts": [{"text": (
+            "Rewrite the recruiter clarification question to be crisp and direct, "
+            "preserving the criterion name and the quoted evidence. Max 260 characters. "
+            "Never mention a score or recommendation."
+        )}]},
+        "contents": [{"role": "user", "parts": [{"text": template_text}]}],
+        "generationConfig": {
+            "temperature": 0,
+            "responseMimeType": "application/json",
+            "responseSchema": {
+                "type": "OBJECT",
+                "properties": {"question": {"type": "STRING"}},
+                "required": ["question"],
+            },
+        },
+    }
+    try:
+        import httpx
+        with httpx.Client(timeout=15.0) as client:
+            resp = client.post(url, json=body)
+            resp.raise_for_status()
+            refined = str(json.loads(resp.json()["candidates"][0]["content"]["parts"][0]["text"]).get("question") or "").strip()
+        if not refined or len(refined) > 280:
+            return template_text
+        return refined
+    except Exception:
+        return template_text
+
+
 def _id(prefix: str) -> str:
     return f"{prefix}-{secrets.token_hex(8)}"
 
@@ -38,7 +82,9 @@ def _thin_claims(conn: Any, application_id: str, criterion_id: str) -> list[dict
     return [dict(row) for row in rows]
 
 
-def candidates_for_questions(conn: Any, applications: list[Any], rubric: Rubric) -> list[dict]:
+def candidates_for_questions(conn: Any, applications: list[Any], rubric: Rubric,
+                             exclude_keys: set[tuple[str, str]] | None = None,
+                             exclude_doc_keys: set[tuple[str, str]] | None = None) -> list[dict]:
     """The (candidate, criterion) pairs whose number rests on a list.
 
     Deterministic: highest weight first, then the candidate's own order. The
@@ -47,8 +93,22 @@ def candidates_for_questions(conn: Any, applications: list[Any], rubric: Rubric)
     """
     out: list[dict] = []
     ordered = sorted(rubric.criteria, key=lambda c: -c.weight)
+    excluded = exclude_keys or set()
+    excluded_docs = exclude_doc_keys or set()
+    doc_sha_by_app: dict[str, str] = {}
+    if excluded_docs and applications:
+        for app_row in applications:
+            doc = conn.execute("SELECT sha256 FROM document WHERE id = ?",
+                               (app_row["primary_document_id"],)).fetchone()
+            if doc:
+                doc_sha_by_app[app_row["id"]] = doc["sha256"]
     for criterion in ordered:
         for application in applications:
+            if (application["id"], criterion.id) in excluded:
+                continue
+            sha = doc_sha_by_app.get(application["id"])
+            if sha and (sha, criterion.id) in excluded_docs:
+                continue
             run = conn.execute(
                 "SELECT id FROM score_run WHERE application_id = ? AND kind = 'resume'"
                 " ORDER BY created_at DESC, rowid DESC LIMIT 1", (application["id"],)).fetchone()
@@ -91,14 +151,19 @@ def candidates_for_questions(conn: Any, applications: list[Any], rubric: Rubric)
 
 
 def build_questions(conn: Any, run_id: str, applications: list[Any], rubric: Rubric,
-                    limit: int = MAX_QUESTIONS) -> list[dict]:
+                    limit: int = MAX_QUESTIONS,
+                    exclude_keys: set[tuple[str, str]] | None = None,
+                    exclude_doc_keys: set[tuple[str, str]] | None = None) -> list[dict]:
     """Store up to `limit` questions for this run and return the ones stored."""
     existing = conn.execute("SELECT COUNT(*) AS n FROM run_question WHERE run_id = ?",
                             (run_id,)).fetchone()["n"]
     room = max(0, limit - int(existing))
     if room == 0:
         return []
-    pairs = candidates_for_questions(conn, applications, rubric)[:room]
+    pairs = candidates_for_questions(
+        conn, applications, rubric,
+        exclude_keys=exclude_keys, exclude_doc_keys=exclude_doc_keys,
+    )[:room]
     stored = []
     for index, pair in enumerate(pairs, start=1):
         question_id = _id("q")
@@ -109,6 +174,7 @@ def build_questions(conn: Any, run_id: str, applications: list[Any], rubric: Rub
             text = (f"{pair['criterion_label']} is at level {pair['level']:g}, and one of the lines behind it "
                     f"only lists the word: \u201c{pair['quote'].strip()[:140]}\u201d. Does the list entry "
                     f"count as evidence?")
+        text = refine_question_text(text, pair)
         options = [
             {"key": "evidences", "label": "Yes, it evidences the work",
              "level": min(3, int(pair["level"])), "means": "keep the level"},
@@ -170,7 +236,7 @@ def answer(conn: Any, *, run_id: str, question_id: str, answer_kind: str, text: 
         level=int(option["level"]), reason=reason, reviewer=reviewer)
     rule = None
     if text.strip():
-        extracted = overrides.extract_rule(text, row["criterion_id"], int(option["level"]))
+        extracted = overrides.extract_rule_with_model(text, row["criterion_id"], int(option["level"]))
         if extracted:
             rule = overrides.save_rule(conn, role_id=application["role_id"], rule=extracted,
                                        source_application_id=row["application_id"], reason=reason)

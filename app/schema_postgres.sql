@@ -395,3 +395,16 @@ CREATE TABLE IF NOT EXISTS run_question (
     answered_at    timestamptz
 );
 CREATE INDEX IF NOT EXISTS idx_run_question_run ON run_question(run_id, seq);
+
+CREATE TABLE IF NOT EXISTS run_memory (
+    id                       uuid PRIMARY KEY,
+    run_id                   uuid NOT NULL REFERENCES run(id),
+    source_run_id            uuid,
+    role_id                  text NOT NULL REFERENCES role(id),
+    rules_count              integer NOT NULL DEFAULT 0,
+    overrides_count          integer NOT NULL DEFAULT 0,
+    answered_questions_count integer NOT NULL DEFAULT 0,
+    summary                  text NOT NULL,
+    created_at               timestamptz NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_run_memory_run ON run_memory(run_id);

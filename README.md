@@ -575,35 +575,11 @@ not real people and no real person's data ships with it.
 
 ## What makes this an agent
 
-Four properties, each one visible in the run screen and true of the code:
+The agent decides what to do; the code decides the numbers. Four parts make that real, each visible in the run screen and recorded in `run_decision`:
 
-1. **It plans before it acts, and the plan is stored.** `app/agent/planner.py` turns the goal, the
-   rubric and the batch into ordered steps, each carrying the plain-language reason it is there.
-   The plan is written to `run.plan` before the first step executes, so the reviewer can read what
-   it intended as well as what happened. The planner is a function in code: no model is asked what
-   to do.
-2. **It is allowed to skip, and it must say why.** A step with nothing to do records
-   `action=skipped` with the reason ("every file in this batch already has text") and an outcome.
-   The plan row shows `skipped` with that sentence under it. Silence is not an option here.
-3. **It can add a step the plan did not have, and says why it did.** When the batch contains a
-   document that instructs the reader, or a scan with no text layer, the executor inserts
-   `review_flags` or `note_scans` and logs `action=inserted_step` with the reason. The plan shows
-   the step marked "added by the run".
-4. **Every decision is on the record, and the summary names what it did not do.** `run_decision` is
-   append-only (triggers refuse UPDATE and DELETE), `reason` is `NOT NULL` with a non-empty check,
-   and the closing summary carries `did`, `did_not` and `skipped`. A run that cannot say what it
-   left out cannot be checked by the person signing off on it.
+1. **Tool registry (`app/agent/tools.py`).** Every step the agent can take is a registered tool with a `name`, `description`, `preconditions` check, `effect` function, and `idempotent` flag. Conditional tools (`request_ocr` when unreadable files exist, `escalate_to_reviewer` when flagged documents exist) are offered only when their preconditions hold; any tool whose preconditions fail is withheld from the planner and logged with `action=withheld` and the reason.
+2. **A planner that chooses (`app/agent/planner.py`).** Given the goal, the rubric, the batch facts, and only the offered tools, the planner produces an ordered plan before the first step runs, with a plain-language reason on every step. When `GEMINI_API_KEY` is set, the model chooses and orders the tools at temperature 0 with a strict JSON schema and one retry; unknown tools, withheld tools, or broken dependency orders are rejected and fall back to the deterministic planner with a `plan_rejected` log row. With no key, the deterministic path runs unchanged.
+3. **A critic that reviews its own output (`app/agent/critic.py`).** After `rank_and_cut` and before the run finishes, `review_own_output` checks the cut and questions against the saved rubric and goal for four named defects: a shortlisted candidate whose top criterion rests on a listed-only claim, a candidate above the line who fails a must-have, an unasked question that should have been raised, and a goal target count that was not satisfied. If it finds a defect, it revises once (drop, add, or raise a question) and logs `action=revised` with `before`, `after`, and the defect; otherwise it logs `"reviewed, no defect"` together with what it checked.
+4. **Run memory (`app/agent/memory.py`).** Every new run reads the previous run for the same role — its learned rules, reviewer overrides, and answered questions — persists a `run_memory` snapshot, and opens with a `carried_forward` log row (e.g. `"carrying forward 1 rule, 3 overrides and 3 answered questions from the run on 19 Dec"`). Any `(candidate, criterion)` question already answered in a prior run for that role is never asked again.
 
-It also **asks instead of guessing.** When a criterion's number rests on a list entry, or on an
-implication with nothing explicit behind it, the run stops in `waiting_for_answer` and asks one
-question: the sentence it is about, page and strength, and the two answers with what each would
-mean. `POST /api/runs/{id}/answer` applies the answer as an override on that candidate and resumes
-the run; a written reason with a condition in it also becomes a rule. Three questions at most per
-run - more than that is an interview, not a screening - and the rest are carried to the summary as
-unresolved, each with its reason.
-
-The honest limit: **the loop runs over the batch and the reviewer's corrections, not over its own
-plan.** It does not rewrite the plan mid-run, it does not decide what to do next from what it
-learned, and nothing here is model-driven — the planner is deterministic, and the rules it learns
-from a correction are pattern-extracted in code, not inferred by a model. Calling it an agent is a
-claim about the loop and the record, not about autonomy.
+The honest limit: **the planner chooses from a fixed registry of tools and cannot write new ones, and the scoring is deterministic by design.** Nothing in `app/scoring/`, `app/gate/`, `audit`, or `app/mailer.py` is model-driven.

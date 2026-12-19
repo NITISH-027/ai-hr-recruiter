@@ -50,7 +50,8 @@ def _seed(env, names: list[str]) -> None:
             run_scoring(conn, application_id=result.application_id, rubric=env.rubric)
 
 
-def test_a_run_plans_every_step_with_a_reason_and_ends_with_a_summary(env):
+def test_a_run_plans_every_step_with_a_reason_and_ends_with_a_summary(env, monkeypatch):
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
     _seed(env, ["gap_resume.txt", "stuffed_resume.txt"])
     with _ui(env) as client:
         created = client.post("/api/runs", json={"role_id": ROLE, "goal": "Screen this batch"})
@@ -83,7 +84,8 @@ def test_a_step_with_nothing_to_do_is_skipped_with_a_reason(env):
     assert rows["parse_documents"]["outcome"].strip()
 
 
-def test_a_flag_inserts_a_step_the_plan_did_not_have(env):
+def test_a_flag_inserts_a_step_the_plan_did_not_have(env, monkeypatch):
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
     _seed(env, ["gap_resume.txt"])
     with env.db.tx() as conn:
         result = ingest(conn, role_id=ROLE, filename="poisoned_resume.txt",
@@ -130,8 +132,9 @@ def test_the_log_cannot_be_edited_or_deleted(env):
     assert raised, "run_decision must be append-only"
 
 
-def test_one_of_a_thing_reads_as_one_thing(env):
+def test_one_of_a_thing_reads_as_one_thing(env, monkeypatch):
     """The verb agrees with the count: "1 file has", not "1 file have"."""
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
     from app.agent import planner
 
     assert planner.plural(1, "file") == "1 file"
