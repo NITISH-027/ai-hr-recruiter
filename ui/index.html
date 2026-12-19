@@ -10,13 +10,8 @@
 <link rel="stylesheet" href="assets/style.css">
 </head>
 <body>
-  <div class="notice" id="offline-note" role="alert" hidden>
-    Can't reach the API, so there is nothing to show. This page does not fall back to fixture
-    data: start the server and reload.
-  </div>
-  <div class="pill pill--demo" id="demo-badge" hidden>
-    <b>Demo data</b> fixture candidates, not a live queue
-  </div>
+  <div class="notice" id="offline-note" role="alert" hidden></div>
+  <div class="pill pill--demo" id="demo-badge" hidden></div>
 
 
 <svg class="defs" width="0" height="0" aria-hidden="true" focusable="false">
@@ -76,11 +71,12 @@
       <div class="rolebar" id="today-rolebar">
         <label class="rolebar__label" for="today-role-select">Active role</label>
         <select class="rolebar__select" id="today-role-select" aria-label="Active hiring role"></select>
+        <button class="linkbtn" id="today-new-role" type="button" data-nav="role">+ New role</button>
       </div>
 
       <div class="actions">
-        <button class="cta cta--inline" id="add-resumes" type="button" data-nav="intake">Add resumes</button>
-        <button class="ghost" id="make-role" type="button" data-nav="role">New role</button>
+        <button class="cta cta--inline" id="today-primary" type="button">Open candidate queue &rarr;</button>
+        <button class="ghost" id="add-resumes" type="button" data-nav="intake">Add resumes</button>
         <form class="filterbox" id="today-filter" role="search" autocomplete="off">
           <svg class="filterbox__icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.4"/><path d="M15.8 15.8 20 20"/></svg>
           <input class="filterbox__input" id="today-query" type="search"
@@ -170,7 +166,7 @@
       </div>
 
       <div class="emptystate" id="answer-empty" hidden>
-        <p class="lede" id="answer-empty-copy">There is no candidate open.</p>
+        <p class="lede" id="answer-empty-copy"></p>
         <button class="ghost" type="button" data-nav="queue">Go to the queue</button>
       </div>
 
@@ -209,9 +205,8 @@
         <button class="linkbtn" id="delete-candidate" type="button">Delete this candidate's data</button>
         <div class="confirm" id="delete-confirm" hidden role="dialog" aria-modal="true"
              aria-labelledby="delete-title">
-          <p class="confirm__title" id="delete-title">Delete <b id="delete-name"></b>'s data?</p>
-          <p class="confirm__body">The resume file is removed from disk, with its text, score,
-            drafts and any send record. This cannot be undone.</p>
+          <p class="confirm__title" id="delete-title"></p>
+          <p class="confirm__body" id="delete-body"></p>
           <div class="confirm__act">
             <button class="ghost ghost--sm" id="delete-cancel" type="button">Keep it</button>
             <button class="ghost ghost--sm danger" id="delete-yes" type="button">Delete permanently</button>
@@ -241,7 +236,7 @@
       <div class="run-pills" id="run-summary-pills" hidden></div>
 
       <div class="emptystate" id="run-empty" hidden>
-        <p class="lede">No run yet. Start one from Today, or open a link to a finished run.</p>
+        <p class="lede" id="run-empty-copy"></p>
       </div>
 
       <div class="question" id="run-question" hidden>
@@ -309,20 +304,20 @@
       </div>
 
       <div class="emptystate emptystate--sheet" id="approve-empty" hidden>
-        <p class="lede" id="approve-empty-copy">No draft is waiting for this candidate.</p>
+        <p class="lede" id="approve-empty-copy"></p>
         <button class="ghost" type="button" data-nav="answer">Back to the evidence</button>
       </div>
 
-      <div class="sheet__meta">
+      <div class="sheet__meta" hidden>
         <div class="sheet__row"><span>Role</span><b id="sheet-role-name"></b></div>
         <div class="sheet__row"><span>To</span><b id="sheet-to"></b><em id="sheet-mail"></em></div>
-        <div class="sheet__row"><span>Subject</span><b id="sheet-subject">Next steps in your application</b></div>
+        <div class="sheet__row"><span>Subject</span><b id="sheet-subject"></b></div>
       </div>
 
-      <div class="sheet__body" id="sheet-body" contenteditable="true" spellcheck="false" role="textbox" aria-multiline="true" aria-label="Email body"></div>
+      <div class="sheet__body" id="sheet-body" contenteditable="true" spellcheck="false" role="textbox" aria-multiline="true" aria-label="Email body" hidden></div>
 
-      <p class="tiny sheet__consequence">Clicking <b>Approve &amp; send</b> authorizes this exact message to be sent to the candidate. No email is ever sent automatically.</p>
-      <button class="cta" id="sheet-send" type="button">Approve &amp; send</button>
+      <p class="tiny sheet__consequence" id="sheet-consequence" hidden></p>
+      <button class="cta" id="sheet-send" type="button" disabled hidden>Approve &amp; send</button>
       <p class="tiny" id="sheet-hash"></p>
     </div>
   </section>

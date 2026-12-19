@@ -1005,3 +1005,6 @@ svg{display:block}
 
 .queue-rubric{margin:-4px 0 10px;text-align:center;color:var(--muted)}
 .sheet__consequence{margin:10px 0 8px;color:var(--muted);line-height:1.45}
+
+.notice{display:flex;align-items:center;justify-content:center;gap:12px;flex-wrap:wrap}
+.notice[hidden]{display:none}

@@ -133,17 +133,13 @@
   async function renderToday() {
     var t = await API.getToday();
     if (!t) { showOffline(true); return; }
-    /* the numbers come from the same list the queue draws, so a pill can never
-       promise a count the queue does not have */
     var all = await API.getQueue(null, state.role);
+    if (!all) { showOffline(true); return; }
     state.all = all;
     var counts = countStates(all);
-    $("#today-caption").textContent = greeting() + ", " + t.reviewer + ".";
-    $("#today-headline").textContent =
-      counts.waiting + (counts.waiting === 1 ? " candidate needs review." : " candidates need review.");
     setCounts(counts);
     syncFilterPills();
-    await renderPrimaryAction();
+    await renderPrimaryAction(counts);
     var runLine = $("#run-line");
     if (runLine) {
       var runs = (await API.getRuns()) || [];
@@ -186,36 +182,79 @@
     }
   }
 
-  /* Without a rubric there is nothing to score against, so the lead action is the
-     one that creates one. The other action is not hidden: it is disabled, and it
-     says why. */
-  async function renderPrimaryAction() {
+  /* Establish one clear primary action according to the recruiter's state:
+     no rubric -> create role; 0 candidates -> add resumes; waiting -> open queue. */
+  async function renderPrimaryAction(counts) {
     var roles = [];
     try { roles = (await API.getRoles()) || []; } catch (e) { roles = []; }
     await syncRoleSelectors(roles);
     var hasRubric = roles.length > 0;
     state.hasRubric = hasRubric;
+    counts = counts || countStates(state.all || []);
+
+    var primary = $("#today-primary");
     var add = $("#add-resumes");
-    var make = $("#make-role");
     var why = $("#action-note");
-    if (add) {
-      add.disabled = !hasRubric;
-      add.setAttribute("aria-disabled", hasRubric ? "false" : "true");
-      add.classList.toggle("is-primary", hasRubric);
-      add.classList.toggle("cta", hasRubric);
-      add.classList.toggle("ghost", !hasRubric);
+    var cap = $("#today-caption");
+    var head = $("#today-headline");
+
+    if (!hasRubric) {
+      if (cap) cap.textContent = "Your shortlist starts here.";
+      if (head) head.textContent = "Create a screening rubric before adding resumes.";
+      if (primary) {
+        primary.textContent = "Create a role rubric";
+        primary.setAttribute("data-nav", "role");
+        primary.disabled = false;
+      }
+      if (add) add.hidden = true;
+      if (why) {
+        why.hidden = false;
+        why.textContent = "Every resume is scored against a saved rubric.";
+      }
+      return;
     }
-    if (make) {
-      make.classList.toggle("is-primary", !hasRubric);
-      make.classList.toggle("cta", !hasRubric);
-      make.classList.toggle("ghost", hasRubric);
+
+    if (counts.total === 0) {
+      if (cap) cap.textContent = "Your shortlist starts here.";
+      if (head) head.textContent = "Upload resumes to evaluate candidates.";
+      if (primary) {
+        primary.textContent = "Add resumes";
+        primary.setAttribute("data-nav", "intake");
+        primary.disabled = false;
+      }
+      if (add) add.hidden = true;
+      if (why) {
+        why.hidden = false;
+        why.textContent = "Upload resumes to evaluate candidates against your approved screening criteria.";
+      }
+      return;
     }
-    if (why) {
-      why.textContent = hasRubric
-        ? ""
-        : "Read a job description first: every resume is scored against the rubric you save, so there is nothing to score against yet.";
-      why.hidden = hasRubric;
+
+    if (counts.waiting > 0) {
+      if (cap) cap.textContent = "Waiting on you";
+      if (head) head.textContent = counts.waiting + (counts.waiting === 1 ? " candidate" : " candidates");
+      if (primary) {
+        primary.textContent = "Open candidate queue \u2192";
+        primary.setAttribute("data-nav", "queue");
+        primary.disabled = false;
+      }
+      if (add) { add.hidden = false; add.disabled = false; }
+      if (why) {
+        why.hidden = false;
+        why.textContent = "Review their evidence and screening results.";
+      }
+      return;
     }
+
+    if (cap) cap.textContent = "You\u2019re all caught up.";
+    if (head) head.textContent = "All " + counts.total + " candidates reviewed.";
+    if (primary) {
+      primary.textContent = "Open candidate queue \u2192";
+      primary.setAttribute("data-nav", "queue");
+      primary.disabled = false;
+    }
+    if (add) { add.hidden = false; add.disabled = false; }
+    if (why) { why.hidden = true; why.textContent = ""; }
   }
 
   /* ── Queue ───────────────────────────────────────────────── */
@@ -234,21 +273,21 @@
     state.hasQueue = all.length > 0;
 
     if (!list.length) {
-      $("#queue-sub").textContent = anyFilter() ? "0 of " + all.length : "0 waiting";
+      $("#queue-sub").textContent = anyFilter() ? "0 of " + all.length : "0 candidates";
       $("#queue-caption").textContent = anyFilter()
         ? "nothing matches " + describeFilters(f, q)
-        : (state.role ? "nothing in the queue for this role yet" : "nothing in the queue");
+        : "Your shortlist starts here.";
       stack.innerHTML =
         '<div class="qempty">' +
           '<p class="lede">' + (anyFilter()
-            ? "No candidate in this queue matches that. Clear it to see all " + all.length + "."
-            : (state.role
-              ? "No resumes have been scored for this role yet."
-              : "Nothing is waiting on you. Start with a job description.")) + "</p>" +
+            ? "No candidate in this queue matches that. Clear the filter to see all " + all.length + "."
+            : (state.hasRubric !== false
+              ? "Upload resumes to begin screening against your active role."
+              : "Create a role rubric first so resumes can be scored.")) + "</p>" +
           (anyFilter()
             ? '<button class="ghost" type="button" data-clear-filters>Clear the filter</button>'
-            : '<button class="ghost" type="button" data-nav="' + (state.role ? "intake" : "role") + '">' +
-              (state.role ? "Drop the resumes" : "Read a job description") + "</button>") +
+            : '<button class="cta cta--inline" type="button" data-nav="' + (state.hasRubric !== false ? "intake" : "role") + '">' +
+              (state.hasRubric !== false ? "Upload resumes" : "Create a role rubric") + "</button>") +
         "</div>";
       renderChips(f, q, 0, all.length);
       syncFilterPills();
@@ -562,6 +601,7 @@
     var meta = $(".sheet__meta");
     var body = $("#sheet-body");
     var send = $("#sheet-send");
+    var conseq = $("#sheet-consequence");
     var open = $("#open-draft");
     var status = $("#draft-status");
     var note = $("#draft-note");
@@ -569,9 +609,11 @@
     function clearSheet() {
       if (meta) meta.hidden = true;
       if (body) { body.hidden = true; body.innerHTML = ""; }
-      if (send) send.hidden = true;
+      if (conseq) { conseq.hidden = true; conseq.textContent = ""; }
+      if (send) { send.hidden = true; send.disabled = true; }
       $("#sheet-to").textContent = "";
       $("#sheet-mail").textContent = "";
+      if ($("#sheet-role-name")) $("#sheet-role-name").textContent = "";
       $("#sheet-subject").textContent = "";
       $("#sheet-hash").textContent = "";
     }
@@ -587,27 +629,33 @@
       if (note) note.hidden = true;
       if (empty) {
         empty.hidden = false;
-        $("#approve-empty-copy").textContent = "This email was already sent" +
+        $("#approve-empty-copy").textContent = "You\u2019re all caught up. This email was already sent" +
           (d.sent_at ? " on " + draftWhen(d.sent_at) : "") + " to " + (d.sent_to || d.to_email) +
-          ". There is nothing to approve.";
+          ". There are no pending candidate emails requiring approval.";
       }
       clearSheet();
       return "sent";
     }
 
-    if (d) {
+    var validDraft = !!(d && d.to_email && d.body && d.hash);
+    if (validDraft) {
       state.draftState = "waiting";
       if (open) { open.hidden = false; open.disabled = false; open.textContent = "Open the email for approval"; }
       if (status) { status.hidden = true; status.textContent = ""; }
       if (note) note.hidden = false;
-      if (empty) empty.hidden = true;
+      if (empty) { empty.hidden = true; $("#approve-empty-copy").textContent = ""; }
       if (meta) meta.hidden = false;
       if (body) body.hidden = false;
+      if (conseq) {
+        conseq.hidden = false;
+        conseq.innerHTML = "Clicking <b>Approve &amp; send</b> authorizes this exact message to be sent to " +
+          esc(d.to_email) + ". No email is ever sent automatically.";
+      }
       if (send) { send.hidden = false; send.disabled = false; send.textContent = "Approve & send"; }
       $("#sheet-to").textContent = d.to_name || (c && c.name) || "";
       $("#sheet-mail").textContent = d.to_email;
       if ($("#sheet-role-name")) $("#sheet-role-name").textContent = (c && c.role_name) || state.role || "Active role";
-      $("#sheet-subject").textContent = d.subject;
+      $("#sheet-subject").textContent = d.subject || "Next steps in your application";
       body.innerHTML = String(d.body).split(/\n{2,}/).map(function (p) {
         return "<p>" + esc(p).replace(/\n/g, "<br>") + "</p>";
       }).join("");
@@ -620,7 +668,9 @@
     }
 
     state.draftState = "none";
-    var why = draftReason(c, res.reason);
+    var why = (c && c.state && DRAFT_REASONS[c.state]) || (c && c.flagged)
+      ? draftReason(c, res.reason)
+      : (res.reason || "You\u2019re all caught up. There are no pending candidate emails requiring approval.");
     if (open) open.hidden = true;
     if (status) { status.hidden = false; status.textContent = why; }
     if (note) note.hidden = true;
@@ -978,6 +1028,8 @@
     if (!empty || !plan) return;
     if (!run) {
       empty.hidden = false;
+      if ($("#run-empty-copy")) $("#run-empty-copy").textContent =
+        "No runs yet. Start one from Today, or open a link to a finished run.";
       if (pills) { pills.hidden = true; pills.innerHTML = ""; }
       plan.innerHTML = ""; log.innerHTML = ""; result.innerHTML = "";
       $("#run-sub").textContent = "no run yet";
@@ -1064,7 +1116,12 @@
 
     open.addEventListener("click", function () {
       var c = state.candidateDetail;
-      $("#delete-name").textContent = (c && c.name) ? c.name : "this candidate";
+      if (!c && !state.candidate) return;
+      var displayName = (c && c.name && c.name !== "Candidate") ? c.name : ((c && c.document) || state.candidate);
+      var ident = (c && c.candidate_email) ? displayName + " (" + c.candidate_email + ")" : displayName;
+      if ($("#delete-title")) $("#delete-title").textContent = "Delete " + ident + "\u2019s data?";
+      if ($("#delete-body")) $("#delete-body").textContent =
+        "This permanently removes the resume file, extracted text, rubric score, drafts, and send history. This cannot be undone.";
       panel.hidden = false;
       open.hidden = true;
       if (no) no.focus();
@@ -1343,13 +1400,42 @@
   /* the page says which mode it is in, and whether it can reach the API at all */
   function showOffline(on) {
     var el = $("#offline-note");
-    if (el) el.hidden = !on;
+    if (el) {
+      el.hidden = !on;
+      if (on) {
+        el.innerHTML = "<b>Connection interrupted.</b> Your screening data has not been confirmed as loaded. " +
+          'Reconnect before taking action. <button class="ghost ghost--sm" id="retry-connection" type="button">' +
+          "Retry connection \u2192</button>";
+        var retry = $("#retry-connection");
+        if (retry) {
+          retry.addEventListener("click", function () {
+            retry.disabled = true;
+            retry.textContent = "Retrying\u2026";
+            boot();
+          });
+        }
+      } else {
+        el.innerHTML = "";
+      }
+    }
+    ["#start-run", "#today-primary", "#add-resumes", "#open-draft", "#ovr-save"].forEach(function (sel) {
+      var btn = $(sel);
+      if (btn) btn.disabled = !!on;
+    });
+    if (on && $("#sheet-send")) $("#sheet-send").disabled = true;
     document.body.classList.toggle("is-offline", !!on);
   }
 
   function showMode() {
     var badge = $("#demo-badge");
-    if (badge) badge.hidden = API.mode !== "demo";
+    if (!badge) return;
+    if (API.mode === "demo") {
+      badge.hidden = false;
+      badge.innerHTML = "<b>Demo data</b> fixture candidates, not a live queue";
+    } else {
+      badge.hidden = true;
+      badge.innerHTML = "";
+    }
   }
 
   API.onOffline = function () { showOffline(true); };
