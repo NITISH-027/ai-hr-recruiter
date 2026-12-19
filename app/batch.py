@@ -99,9 +99,20 @@ _JOBS: dict[str, BatchJob] = {}
 _LOCK = threading.Lock()
 
 
-def get_job(job_id: str) -> BatchJob | None:
+def get_job(job_id: str, database: Database | None = None) -> BatchJob | dict | None:
     with _LOCK:
-        return _JOBS.get(job_id)
+        job = _JOBS.get(job_id)
+    if job is not None or database is None:
+        return job
+    try:
+        import json as _json
+        with database.read() as conn:
+            row = conn.execute("SELECT payload FROM batch_job WHERE id = ?", (job_id,)).fetchone()
+        if row:
+            return _json.loads(row["payload"]) if isinstance(row["payload"], str) else row["payload"]
+    except Exception:
+        pass
+    return None
 
 
 def _set(item: BatchItem, state: str, **fields: Any) -> None:

@@ -79,6 +79,7 @@
       blocked: !!pick(raw, "blocked", "is_blocked", "has_gaps"),
       blocked_by: pick(raw, "blocked_by", "blockers") || [],
       document: pick(raw, "document", "document_name", "resume_file") || "",
+      role_id: pick(raw, "role_id") || "",
       role_name: pick(raw, "role_name", "role_title", "role") || "",
       rubric_version: pick(raw, "rubric_version", "rubric") || "",
       has_draft: !!pick(raw, "has_draft", "draft_ready"),

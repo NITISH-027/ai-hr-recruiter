@@ -164,7 +164,19 @@ def create_app(settings: Settings | None = None, db: Database | None = None,
                transport: Any | None = None, ui_dir: Path | None = None) -> FastAPI:
     settings = settings or load_settings()
     database = db or Database(settings.database_url)
-    transport = transport or ConsoleTransport(settings.data_dir / "outbox" / "sent.jsonl")
+    if transport is None:
+        smtp_host = os.environ.get("SMTP_HOST", "").strip()
+        if smtp_host:
+            from .gate.transport import SmtpTransport
+            transport = SmtpTransport(
+                host=smtp_host,
+                port=int(os.environ.get("SMTP_PORT", "587")),
+                sender=os.environ.get("SHORTLIST_MAIL_FROM", "hiring@northwind.example").strip(),
+                username=os.environ.get("SMTP_USER", "").strip(),
+                password=os.environ.get("SMTP_PASS", "").strip(),
+            )
+        else:
+            transport = ConsoleTransport(settings.data_dir / "outbox" / "sent.jsonl")
 
     # An empty database still has to answer. The schema is created here, so a
     # deploy whose seed never ran serves zeros and the configured reviewer's
@@ -216,13 +228,18 @@ def create_app(settings: Settings | None = None, db: Database | None = None,
         allow_headers=["*"],
     )
 
+    @app.middleware("http")
+    async def _api_auth_middleware(request: Request, call_next):
+        if request.url.path.startswith("/api/") and request.url.path != "/api/health" and request.method != "OPTIONS":
+            require_auth = settings.app_env != "dev" or os.environ.get("UI_REQUIRE_AUTH", "").strip() == "1"
+            if require_auth:
+                auth = request.headers.get("authorization", "")
+                token = auth.split(" ", 1)[1].strip() if auth.lower().startswith("bearer ") else ""
+                if token != settings.review_token:
+                    from fastapi.responses import JSONResponse
+                    return JSONResponse(status_code=401, content={"detail": "review bearer token required"})
+        return await call_next(request)
     def _require_ui_auth(request: Request) -> str:
-        require_auth = settings.app_env != "dev" or os.environ.get("UI_REQUIRE_AUTH", "").strip() == "1"
-        if require_auth:
-            auth = request.headers.get("authorization", "")
-            token = auth.split(" ", 1)[1].strip() if auth.lower().startswith("bearer ") else ""
-            if token != settings.review_token:
-                raise HTTPException(status_code=401, detail="review bearer token required")
         return (request.headers.get("x-reviewer-id") or reviewer_id).strip() or reviewer_id
 
     def _conn():
@@ -302,7 +319,9 @@ def create_app(settings: Settings | None = None, db: Database | None = None,
         return {
             "id": application["id"],
             "name": _candidate_name(document["text"], application["candidate_email"], document["sha256"]),
+            "role_id": application["role_id"],
             "role_name": rubric.name,
+            "rubric_version": rubric.version,
             "email": _mask_email(application["candidate_email"]),
             "score": score,
             "headline": headline,
@@ -494,7 +513,9 @@ def create_app(settings: Settings | None = None, db: Database | None = None,
         with database.read() as rows:
             count = rows.execute("SELECT COUNT(*) AS n FROM application").fetchone()["n"]
         return {
-            "status": "ok",
+            "status": "ok" if app.state.db_ready else "degraded",
+            "db_ready": app.state.db_ready,
+            "db_error": app.state.db_error,
             "source": "database",
             "applications": count,
             "extractor": settings.extractor,
@@ -720,6 +741,12 @@ def create_app(settings: Settings | None = None, db: Database | None = None,
                 (application["role_id"], candidate_id),
             ).fetchall()
             for r_app in role_apps:
+                manual_ovr = conn.execute(
+                    "SELECT 1 FROM criterion_override WHERE application_id = ? AND criterion_id = ? AND source = 'reviewer'",
+                    (r_app["id"], criterion_id),
+                ).fetchone()
+                if manual_ovr:
+                    continue
                 if overrides.matches(r_app["text"], rule):
                     preview_matches.append({
                         "id": r_app["id"],
@@ -1126,6 +1153,11 @@ def create_app(settings: Settings | None = None, db: Database | None = None,
     # ------------------------------------------------------------- batch
     @app.post("/api/intake/batch", status_code=202)
     async def batch_intake(role_id: str = Form(...), files: list[UploadFile] = File(...)) -> dict:
+        if len(files) > batch.MAX_FILES:
+            raise HTTPException(
+                status_code=400,
+                detail=f"{len(files)} files; the limit for one batch is {batch.MAX_FILES}",
+            )
         payloads: list[tuple[str, bytes]] = []
         for upload in files:
             chunks: list[bytes] = []
@@ -1151,10 +1183,10 @@ def create_app(settings: Settings | None = None, db: Database | None = None,
 
     @app.get("/api/intake/batch/{job_id}")
     def batch_status(job_id: str) -> dict:
-        job = batch.get_job(job_id)
+        job = batch.get_job(job_id, database=database)
         if job is None:
             raise HTTPException(status_code=404, detail="no such batch")
-        return job.as_dict()
+        return job if isinstance(job, dict) else job.as_dict()
 
     # ------------------------------------------------------------- the UI
     directory = ui_dir or _ui_dir()

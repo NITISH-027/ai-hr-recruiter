@@ -112,7 +112,13 @@
       if (opts.replace && history.replaceState) history.replaceState({ view: view, id: state.candidate, role: state.role, filter: state.filter, q: state.query }, "", nextUrl);
       else if (history.pushState) history.pushState({ view: view, id: state.candidate, role: state.role, filter: state.filter, q: state.query }, "", nextUrl);
     }
-    requestAnimationFrame(function () { requestAnimationFrame(mountOrbs); });
+    requestAnimationFrame(function () {
+      requestAnimationFrame(mountOrbs);
+      if (view === "approve") {
+        var sheetClose = $("#approve-sheet [data-back]");
+        if (sheetClose) sheetClose.focus();
+      }
+    });
     if (window.FLOW && window.FLOW.onShow) window.FLOW.onShow(view);
   }
 
@@ -142,6 +148,12 @@
     if (!all) { showOffline(true); return; }
     state.all = all;
     var extras = await Promise.all([API.getFlags(), API.getUnreadable()]);
+    if (extras[0] === null || extras[1] === null) {
+      if ($("#action-note")) {
+        $("#action-note").hidden = false;
+        $("#action-note").textContent = "Could not load flagged or unreadable document counts.";
+      }
+    }
     var flaggedCount = (extras[0] || []).length;
     var unreadableCount = (extras[1] || []).length;
     var counts = countStates(all);
@@ -897,7 +909,8 @@
                 applyBtn.textContent = "Applying\u2026";
                 try {
                   var rolesList = (await API.getRoles()) || [];
-                  var targetRole = state.role || (rolesList[0] && rolesList[0].role) || "";
+                  var targetRole = (state.candidateDetail && state.candidateDetail.role_id) || state.role ||
+                    (rolesList.length === 1 ? rolesList[0].role : "");
                   if (!targetRole) {
                     result.innerHTML = "<p>Select a role before applying a rule across the batch.</p>";
                     return;
@@ -1458,7 +1471,13 @@
     if (view && $('.view[data-view="' + view + '"]')) show(view, { replace: true });
     else if (history.replaceState) history.replaceState({ view: state.view, id: state.candidate, role: state.role, filter: state.filter, q: state.query }, "", buildUrl(state.view));
     // mount after the first layout, so each canvas already has its real size
-    requestAnimationFrame(function () { requestAnimationFrame(mountOrbs); });
+    requestAnimationFrame(function () {
+      requestAnimationFrame(mountOrbs);
+      if (view === "approve") {
+        var sheetClose = $("#approve-sheet [data-back]");
+        if (sheetClose) sheetClose.focus();
+      }
+    });
     if (window.FLOW && window.FLOW.onShow) window.FLOW.onShow(view);
   }
 
