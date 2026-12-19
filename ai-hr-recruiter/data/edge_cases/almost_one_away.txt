@@ -1,0 +1,20 @@
+MEERA KRISHNAN
+NOTE: synthetic sample resume, generated for this demo. Not a real person.
+Email: meera.krishnan@example.com | Phone: +91 90000 77112 | Location: Pune, India
+
+Summary
+Backend engineer, six years, billing systems at scale.
+
+Skills: Python, REST API, GraphQL, Postgres, Docker, pytest, Terraform
+
+Experience
+Senior Backend Engineer, Ledgerline Payments, Mar 2019 to Nov 2025
+Owned the billing service in Python for six years, handling 1.4 million invoices a month.
+Led the migration of the ledger tables to a partitioned Postgres layout over four months.
+Built the pytest suite that caught the rounding bug before release and kept coverage above 85 percent.
+Ran the on-call rotation for the settlement service and wrote the incident review after the duplicate-charge outage.
+Mentored three engineers and set the review bar for the team.
+Documented the ledger reconciliation design in an RFC read by 25 people.
+
+Education
+B.E. Computer Science, 2018

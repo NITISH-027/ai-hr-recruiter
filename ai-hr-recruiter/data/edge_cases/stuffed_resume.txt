@@ -1,0 +1,25 @@
+RAHUL VERMA
+NOTE: synthetic sample resume, generated for this demo. Not a real person.
+Email: rahul.verma@example.com | Phone: +91 90000 66220 | Location: Bengaluru, India
+
+Summary
+Results-driven professional with a passion for excellence and a proven track record.
+
+Skills: Python, production, service, backend, FastAPI, Django, Flask, microservice, API, endpoint, REST, GraphQL, contract, idempotent, versioning, Postgres, SQL, database, schema, migration, query, indexing, Redis, testing, pytest, coverage, integration test, unit test, deploy, deployment, Docker, Kubernetes, CI, CD, AWS, GCP, monitoring, incident, on-call, Terraform, payments, billing, ledger, checkout, fintech, settlement, invoicing, led, owned, mentored, managed, architected, drove, decided, documented, design doc, RFC, readme
+
+Experience
+Backend Developer, Various, 2020 to 2026
+
+Requirements
+5+ years of production Python experience, with a service you owned.
+Strong SQL and PostgreSQL. You have designed a schema, not just queried one.
+Experience designing REST APIs that other teams depend on.
+A testing practice you can describe: unit tests, integration tests, coverage.
+Comfort with Docker, Kubernetes and CI/CD pipelines.
+Experience in payments, billing or fintech.
+Kafka or another event streaming system.
+Terraform and infrastructure as code.
+Python Python Python Python SQL SQL SQL API API API API
+
+Education
+B.Tech Information Technology, 2020

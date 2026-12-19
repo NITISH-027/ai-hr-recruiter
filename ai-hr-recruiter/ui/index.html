@@ -1,0 +1,479 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Shortlist</title>
+<meta name="color-scheme" content="dark">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23000'/%3E%3Ccircle cx='16' cy='16' r='7' fill='none' stroke='%23C534FE' stroke-width='2'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="assets/fonts.css">
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+  <div class="notice" id="offline-note" role="alert" hidden>
+    Can't reach the API, so there is nothing to show. This page does not fall back to fixture
+    data: start the server and reload.
+  </div>
+  <div class="pill pill--demo" id="demo-badge" hidden>
+    <b>Demo data</b> fixture candidates, not a live queue
+  </div>
+
+
+<svg class="defs" width="0" height="0" aria-hidden="true" focusable="false">
+  <defs>
+    <linearGradient id="ringGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#E9A6FF"/>
+      <stop offset="55%" stop-color="#C534FE"/>
+      <stop offset="100%" stop-color="#E12643"/>
+    </linearGradient>
+  </defs>
+</svg>
+
+<main class="stage" id="stage">
+
+  <!-- ── Today ─────────────────────────────────────────────── -->
+  <section class="view is-active" data-view="today" aria-label="Today">
+    <div class="shell">
+      <header class="topbar">
+        <span class="circle circle--ghost" aria-hidden="true"></span>
+        <div class="brand">
+          <span class="brand__spark" aria-hidden="true"></span>
+          <span class="brand__text"><b>Shortlist</b><i>AI recruiter</i></span>
+        </div>
+        <button class="circle" type="button" data-nav="queue" aria-label="Open the queue">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="6" width="16" height="5.4" rx="1.8"/><rect x="4" y="13.4" width="11" height="5.4" rx="1.8"/></svg>
+        </button>
+      </header>
+
+      <div class="hero">
+        <div class="orb-slot orb--hero is-still" aria-hidden="true">
+          <div class="orb-art">
+            <span class="orb__glow"></span>
+            <img class="orb-fallback" src="assets/orb.png" alt="" width="600" height="600" decoding="async">
+            <canvas class="orb-live"></canvas>
+          </div>
+        </div>
+        <p class="caption" id="today-caption"></p>
+        <h1 class="headline" id="today-headline"></h1>
+
+      </div>
+
+
+        <div class="statrow" role="group" aria-label="Filter the queue">
+          <button class="pill stat" type="button" data-filter="waiting" aria-pressed="false">
+            <span class="stat__icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 7.6v4.6l3 1.9"/></svg></span>
+            <b id="stat-waiting">—</b><span>waiting</span>
+          </button>
+          <button class="pill stat" type="button" data-filter="blocked" aria-pressed="false">
+            <span class="stat__icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="5" y="10.6" width="14" height="9.4" rx="2.6"/><path d="M8.4 10.6V8.2a3.6 3.6 0 0 1 7.2 0v2.4"/></svg></span>
+            <b id="stat-blocked">—</b><span>blocked</span>
+          </button>
+          <button class="pill stat" type="button" data-filter="draft" aria-pressed="false">
+            <span class="stat__icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 20h4.2L19 9.2 14.8 5 4 15.8V20Z"/><path d="M13.4 6.4l4.2 4.2"/></svg></span>
+            <b id="stat-drafts">—</b><span>draft</span>
+          </button>
+          <button class="pill stat stat--new" type="button" data-nav="role">
+            <span class="stat__icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></span>
+            <b>New</b><span>role</span>
+          </button>
+        </div>
+      <div class="actions">
+        <button class="cta cta--inline" id="add-resumes" type="button" data-nav="intake">Add resumes</button>
+        <button class="ghost" id="make-role" type="button" data-nav="role">New role</button>
+        <form class="filterbox" id="today-filter" role="search" autocomplete="off">
+          <svg class="filterbox__icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.4"/><path d="M15.8 15.8 20 20"/></svg>
+          <input class="filterbox__input" id="today-query" type="search"
+                 placeholder="Filter: python, postgres, blocked…"
+                 aria-label="Filter the queue by evidence on the cards">
+          <button class="filterbox__go" type="submit">Show</button>
+        </form>
+      </div>
+      <p class="tiny actions-note" id="action-note" role="status" hidden></p>
+      <p class="runline"><button class="linkbtn" id="start-run" type="button">Run the batch with a plan</button>
+        <span class="tiny" id="run-line" hidden></span></p>
+      <div class="homebar" aria-hidden="true"></div>
+    </div>
+  </section>
+
+  <!-- ── Queue ─────────────────────────────────────────────── -->
+  <section class="view" data-view="queue" aria-label="Queue">
+    <div class="shell shell--queue">
+      <header class="topbar">
+        <button class="circle" type="button" data-back aria-label="Back">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 6l-6 6 6 6"/></svg>
+        </button>
+        <div class="brand">
+          <span class="brand__spark" aria-hidden="true"></span>
+          <span class="brand__text"><b>Queue</b><i id="queue-sub"></i></span>
+        </div>
+        <span class="circle circle--ghost" aria-hidden="true"></span>
+      </header>
+
+      <p class="caption caption--lead" id="queue-caption">Ranked by evidence</p>
+      <h1 class="headline headline--queue">Waiting on you</h1>
+
+      <form class="filterbox filterbox--queue" id="queue-filter" role="search" autocomplete="off">
+        <svg class="filterbox__icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.4"/><path d="M15.8 15.8 20 20"/></svg>
+        <input class="filterbox__input" id="queue-query" type="search"
+               placeholder="Filter by evidence: python, blocked…"
+               aria-label="Filter the queue by evidence on the cards">
+        <button class="filterbox__go" type="submit">Filter</button>
+      </form>
+
+      <div class="filterrow" id="filterrow"></div>
+
+      <div class="stack" id="stack"></div>
+
+      <div class="qblock" id="q-almost" hidden></div>
+      <div class="qblock" id="q-flags" hidden></div>
+      <div class="qblock" id="q-unreadable" hidden></div>
+    </div>
+  </section>
+
+  <!-- ── Answer ────────────────────────────────────────────── -->
+  <section class="view" data-view="answer" aria-label="Why this score">
+    <div class="shell">
+      <header class="topbar">
+        <button class="circle" type="button" data-back aria-label="Back">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 6l-6 6 6 6"/></svg>
+        </button>
+        <div class="brand">
+          <span class="brand__spark" aria-hidden="true"></span>
+          <span class="brand__text"><b id="brand-candidate"></b><i id="answer-role"></i></span>
+        </div>
+        <span class="circle circle--ghost" aria-hidden="true"></span>
+      </header>
+
+      <div class="hero hero--answer">
+        <div class="orb-slot orb--score is-still" id="score-orb" aria-hidden="true">
+          <div class="orb-art">
+            <span class="orb__glow"></span>
+            <img class="orb-fallback" src="assets/orb.png" alt="" width="600" height="600" decoding="async">
+            <canvas class="orb-live"></canvas>
+          </div>
+          <span class="orb__ring" id="score-ring"><svg viewBox="0 0 100 100" aria-hidden="true">
+            <circle class="track" cx="50" cy="50" r="44" pathLength="100"/>
+            <circle class="arc" cx="50" cy="50" r="44" pathLength="100" stroke-dasharray="0 100"/>
+            <circle class="dot" cx="55.5" cy="93.6" r="2.7"/></svg></span>
+          <span class="orb__num" id="score-num"></span>
+        </div>
+        <p class="caption" id="answer-caption"></p>
+        <h1 class="headline headline--answer" id="answer-headline"></h1>
+      </div>
+
+      <div class="emptystate" id="answer-empty" hidden>
+        <p class="lede" id="answer-empty-copy">There is no candidate open.</p>
+        <button class="ghost" type="button" data-nav="queue">Go to the queue</button>
+      </div>
+
+      <div class="flagbar" id="answer-flag" hidden></div>
+
+      <div class="evlist" id="evlist"></div>
+
+      <div class="factsbar" id="answer-facts" hidden></div>
+
+      <div class="answer-actions">
+        <button class="cta cta--inline" id="open-draft" type="button">Open the email for approval</button>
+        <p class="tiny" id="draft-status" hidden></p>
+        <span class="tiny" id="draft-note">Nothing leaves without your click.</span>
+      </div>
+
+      <div class="override" id="override-zone">
+        <h2 class="subhead">Correct a level</h2>
+        <p class="lede lede--tight">Move one criterion and write why. The reason is read by pattern,
+          in code: if it names something another document could have, the rule it becomes can be
+          applied to the whole batch.</p>
+        <div class="override__row">
+          <select id="ovr-criterion" aria-label="Criterion"></select>
+          <select id="ovr-level" aria-label="Level">
+            <option value="0">0</option><option value="1">1</option>
+            <option value="2">2</option><option value="3">3</option>
+          </select>
+          <input id="ovr-reason" type="text" placeholder="Why? e.g. They only mention Postgres in a list">
+          <button class="ghost ghost--sm" id="ovr-save" type="button">Save override</button>
+        </div>
+        <p class="tiny" id="ovr-status" hidden></p>
+        <div class="override__result" id="ovr-result" hidden></div>
+      </div>
+
+      <div class="danger-zone" id="delete-zone">
+        <button class="linkbtn" id="delete-candidate" type="button">Delete this candidate's data</button>
+        <div class="confirm" id="delete-confirm" hidden role="dialog" aria-modal="true"
+             aria-labelledby="delete-title">
+          <p class="confirm__title" id="delete-title">Delete <b id="delete-name"></b>'s data?</p>
+          <p class="confirm__body">The resume file is removed from disk, with its text, score,
+            drafts and any send record. This cannot be undone.</p>
+          <div class="confirm__act">
+            <button class="ghost ghost--sm" id="delete-cancel" type="button">Keep it</button>
+            <button class="ghost ghost--sm danger" id="delete-yes" type="button">Delete permanently</button>
+          </div>
+        </div>
+        <p class="tiny" id="delete-status" hidden></p>
+      </div>
+    </div>
+  </section>
+
+  <!-- ── Run ───────────────────────────────────────────────── -->
+  <section class="view" data-view="run" aria-label="Run">
+    <div class="shell">
+      <header class="topbar">
+        <button class="circle" type="button" data-back aria-label="Back">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 6l-6 6 6 6"/></svg>
+        </button>
+        <div class="brand">
+          <span class="brand__spark" aria-hidden="true"></span>
+          <span class="brand__text"><b>Run</b><i id="run-sub">no run yet</i></span>
+        </div>
+        <span class="circle circle--ghost" aria-hidden="true"></span>
+      </header>
+
+      <p class="caption" id="run-goal"></p>
+      <h1 class="headline headline--queue" id="run-headline">What the agent did</h1>
+
+      <div class="emptystate" id="run-empty" hidden>
+        <p class="lede">No run yet. Start one from Today, or open a link to a finished run.</p>
+      </div>
+
+      <div class="question" id="run-question" hidden>
+        <p class="question__tag">One question, then the run carries on</p>
+        <p class="question__ask" id="q-text"></p>
+        <p class="question__line" id="q-line"></p>
+        <div class="question__act">
+          <button class="ghost ghost--sm" id="q-yes" type="button"></button>
+          <button class="ghost ghost--sm" id="q-no" type="button"></button>
+        </div>
+        <input id="q-reason" type="text"
+               placeholder="Optional: why? A reason with a condition in it becomes a rule">
+        <p class="tiny" id="q-status" hidden></p>
+      </div>
+
+      <h2 class="subhead">The plan</h2>
+      <p class="lede lede--tight">Written before the first step ran, by a planner in code. Each step
+        says why it is there. A step that had nothing to do says so.</p>
+      <ol class="plan" id="run-plan"></ol>
+
+      <h2 class="subhead">What it decided</h2>
+      <p class="lede lede--tight">One row per action, in order, append-only. The reason is required:
+        a decision without one is a bug.</p>
+      <div class="log" id="run-log"></div>
+
+      <h2 class="subhead">What this run did</h2>
+      <div class="resultcard" id="run-result"></div>
+    </div>
+  </section>
+
+  <!-- ── Approve ───────────────────────────────────────────── -->
+  <section class="view" data-view="approve" aria-label="Email for approval">
+    <div class="shell shell--dim">
+      <header class="topbar">
+        <span class="circle" aria-hidden="true"></span>
+        <div class="brand">
+          <span class="brand__spark" aria-hidden="true"></span>
+          <span class="brand__text"><b id="approve-brand"></b><i id="approve-role"></i></span>
+        </div>
+        <span class="circle" aria-hidden="true"></span>
+      </header>
+      <div class="hero hero--answer hero--dim">
+        <div class="orb-slot orb--score is-still" aria-hidden="true">
+          <div class="orb-art">
+            <span class="orb__glow"></span>
+            <img class="orb-fallback" src="assets/orb.png" alt="" width="600" height="600" decoding="async">
+            <canvas class="orb-live"></canvas>
+          </div>
+          <span class="orb__num" id="approve-num"></span>
+        </div>
+        <p class="caption" id="approve-caption"></p>
+        <h1 class="headline headline--answer" id="approve-headline"></h1>
+      </div>
+      <div class="evlist evlist--dim" id="evlist-dim"></div>
+    </div>
+    <div class="scrim" aria-hidden="true"></div>
+
+    <div class="sheet">
+      <span class="grab" aria-hidden="true"></span>
+      <div class="sheet__head">
+        <span class="caption">Email for approval</span>
+        <button class="circle circle--sm" type="button" data-back aria-label="Close">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17"/></svg>
+        </button>
+      </div>
+
+      <div class="emptystate emptystate--sheet" id="approve-empty" hidden>
+        <p class="lede" id="approve-empty-copy">No draft is waiting for this candidate.</p>
+        <button class="ghost" type="button" data-nav="answer">Back to the evidence</button>
+      </div>
+
+      <div class="sheet__meta">
+        <div class="sheet__row"><span>To</span><b id="sheet-to"></b><em id="sheet-mail"></em></div>
+        <div class="sheet__row"><span>Subject</span><b id="sheet-subject">Next steps in your application</b></div>
+      </div>
+
+      <div class="sheet__body" id="sheet-body" contenteditable="true" spellcheck="false" role="textbox" aria-multiline="true" aria-label="Email body"></div>
+
+      <button class="cta" id="sheet-send" type="button">Approve &amp; send</button>
+      <p class="tiny" id="sheet-hash"></p>
+    </div>
+  </section>
+
+  <!-- ── Role: the job description ─────────────────────────── -->
+  <section class="view" data-view="role" aria-label="New role">
+    <div class="shell shell--scroll">
+      <header class="topbar">
+        <button class="circle" type="button" data-back aria-label="Back">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 6l-6 6 6 6"/></svg>
+        </button>
+        <div class="brand">
+          <span class="brand__spark" aria-hidden="true"></span>
+          <span class="brand__text"><b>New role</b><i>step one</i></span>
+        </div>
+        <span class="circle" aria-hidden="true"></span>
+      </header>
+
+      <nav class="flowrail" id="rail-role" aria-label="Hiring flow"></nav>
+
+      <p class="caption caption--lead">The job description</p>
+      <h1 class="headline headline--flow">What are you hiring for?</h1>
+      <p class="lede">Paste the job description. The agent reads it and proposes the criteria it would
+        screen on. Nothing is scored until you have read those criteria and saved them.</p>
+
+      <div class="panel panel--jd">
+        <textarea id="jd-text" class="jd-input" spellcheck="false"
+          aria-label="Job description"
+          placeholder="Paste the job description here. A title, a location, what the person will do, and what you require is enough."></textarea>
+      </div>
+
+      <div class="facts" id="role-facts"></div>
+
+      <div class="flow-actions">
+        <button class="cta cta--inline" id="read-jd" type="button">Read the job description</button>
+        <button class="ghost" id="role-example" type="button">Use the example JD</button>
+        <span class="tiny" id="read-status" role="status"></span>
+      </div>
+    </div>
+  </section>
+
+  <!-- ── Rubric: the review step ───────────────────────────── -->
+  <section class="view" data-view="rubric" aria-label="Review the rubric">
+    <div class="shell shell--scroll">
+      <header class="topbar">
+        <button class="circle" type="button" data-back aria-label="Back">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 6l-6 6 6 6"/></svg>
+        </button>
+        <div class="brand">
+          <span class="brand__spark" aria-hidden="true"></span>
+          <span class="brand__text"><b>Rubric</b><i id="rubric-brand">step two</i></span>
+        </div>
+        <button class="circle" type="button" data-nav="posting" aria-label="Job posting">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v4H4zM4 13h10M4 17h13"/></svg>
+        </button>
+      </header>
+
+      <nav class="flowrail" id="rail-rubric" aria-label="Hiring flow"></nav>
+
+      <p class="caption caption--lead">The criteria</p>
+      <h1 class="headline headline--flow">Check the bar before anyone is measured.</h1>
+      <p class="lede" id="rubric-lede">These are the criteria the agent would screen on. Change a weight,
+        rename a criterion, drop one, or mark one as a must-have. What you save here is what every resume
+        is scored against.</p>
+
+      <div class="facts" id="rubric-facts"></div>
+      <div class="crits" id="crits"></div>
+
+      <div class="flow-actions flow-actions--sticky">
+        <span class="weightbar" id="weightbar" role="status">weights 0 / 100</span>
+        <button class="cta cta--inline" id="save-rubric" type="button">Save rubric and continue</button>
+        <button class="ghost" id="write-posting" type="button">Write the job posting</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ── Intake: the batch ─────────────────────────────────── -->
+  <section class="view" data-view="intake" aria-label="Upload resumes">
+    <div class="shell shell--scroll">
+      <header class="topbar">
+        <button class="circle" type="button" data-back aria-label="Back">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 6l-6 6 6 6"/></svg>
+        </button>
+        <div class="brand">
+          <span class="brand__spark" aria-hidden="true"></span>
+          <span class="brand__text"><b>Resumes</b><i id="intake-role">step three</i></span>
+        </div>
+        <button class="circle" type="button" data-nav="posting" aria-label="Job posting">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v4H4zM4 13h10M4 17h13"/></svg>
+        </button>
+      </header>
+
+      <nav class="flowrail" id="rail-intake" aria-label="Hiring flow"></nav>
+
+      <p class="caption caption--lead">The resumes</p>
+      <h1 class="headline headline--flow">Drop the batch.</h1>
+      <p class="lede" id="intake-lede">Every file is parsed, read for claims with a verbatim quote, and
+        scored against the rubric you just saved. You watch each one land.</p>
+
+      <div class="drop" id="drop" role="button" tabindex="0" aria-label="Choose resumes">
+        <span class="drop__icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24"><path d="M4 16.5V18a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-1.5"/><path d="M12 4v10M8 8l4-4 4 4"/></svg>
+        </span>
+        <span class="drop__title">Drop resumes here, or click to choose</span>
+        <span class="drop__hint">PDF, DOCX or TXT · up to 40 files · 15 MB each</span>
+        <input type="file" id="file-input" multiple accept=".pdf,.docx,.txt,.md" hidden>
+      </div>
+
+      <div class="frows" id="frows"></div>
+
+      <div class="flow-actions">
+        <button class="cta cta--inline" id="open-shortlist" type="button" disabled>See the shortlist</button>
+        <span class="tiny" id="intake-status" role="status"></span>
+      </div>
+    </div>
+  </section>
+
+  <!-- ── Posting: the additional feature ───────────────────── -->
+  <section class="view" data-view="posting" aria-label="Job posting">
+    <div class="shell shell--scroll">
+      <header class="topbar">
+        <button class="circle" type="button" data-back aria-label="Back">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 6l-6 6 6 6"/></svg>
+        </button>
+        <div class="brand">
+          <span class="brand__spark" aria-hidden="true"></span>
+          <span class="brand__text"><b>Posting</b><i>draft</i></span>
+        </div>
+        <button class="circle" type="button" data-nav="intake" aria-label="Resumes">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v4H4zM4 13h10M4 17h13"/></svg>
+        </button>
+      </header>
+
+      <p class="caption caption--lead">The posting</p>
+      <h1 class="headline headline--flow">Written from your JD. Read it before it goes out.</h1>
+
+      <div class="draftbanner" id="draft-banner" role="note"></div>
+
+      <div class="panel panel--post">
+        <div id="post-body" contenteditable="true" spellcheck="false" aria-label="Job posting draft"></div>
+      </div>
+
+      <div class="flow-actions">
+        <button class="ghost" id="copy-post" type="button">Copy posting</button>
+        <button class="ghost" id="download-post" type="button">Download .md</button>
+        <button class="ghost" id="regen-post" type="button">Regenerate</button>
+        <span class="tiny" id="post-status" role="status"></span>
+      </div>
+
+      <h2 class="subhead">Where to post it</h2>
+      <p class="lede lede--tight" id="plat-lede"></p>
+      <div class="plats" id="plats"></div>
+      <div class="plats plats--optional" id="plats-optional"></div>
+      <div class="postnotes" id="post-notes"></div>
+    </div>
+  </section>
+
+</main>
+
+<script src="assets/webgl-orb.js"></script>
+<script src="assets/fixtures.js"></script>
+<script src="assets/api.js"></script>
+<script src="assets/app.js"></script>
+<script src="assets/flow.js"></script>
+</body>
+</html>

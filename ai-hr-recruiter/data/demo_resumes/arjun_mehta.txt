@@ -1,0 +1,21 @@
+ARJUN MEHTA
+NOTE: synthetic sample resume, generated for this demo. Not a real person.
+Email: arjun.mehta@example.com | Phone: +91 90000 11111 | Location: Bengaluru, India
+Nationality: Indian | Gender: Male
+
+Summary
+Backend engineer with four years building payment systems in Python.
+
+Skills: Python, FastAPI, Postgres, Redis, Docker, pytest, GitHub Actions
+
+Experience
+Senior Backend Engineer, Paystream, 2022 to 2026
+Owned the payments service in Python for four years, 40,000 requests a day, on call for two years.
+Designed the public API and its versioning scheme, and documented the trade-off between one endpoint and per-resource endpoints in the design doc.
+Led a migration of the ledger schema to Postgres with zero downtime across 12 services.
+Introduced a pytest suite with 84 percent coverage and a contract test that caught two breaking changes before release.
+Ran the CI/CD pipeline on GitHub Actions and moved deployment to Docker on Kubernetes.
+Mentored three engineers and decided the incident review process after a settlement outage.
+
+Education
+B.E. Computer Science, 2021

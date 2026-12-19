@@ -1,0 +1,13 @@
+[project]
+name = "ai-hr-recruiter"
+version = "1.0.0"
+description = "Evidence-first screening with a human gate"
+requires-python = ">=3.10"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+filterwarnings = ["ignore::DeprecationWarning"]
+
+[tool.setuptools]
+packages = ["app"]
