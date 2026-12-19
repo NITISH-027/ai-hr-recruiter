@@ -77,6 +77,11 @@
             <b>New</b><span>role</span>
           </button>
         </div>
+      <div class="rolebar" id="today-rolebar">
+        <label class="rolebar__label" for="today-role-select">Active role</label>
+        <select class="rolebar__select" id="today-role-select" aria-label="Active hiring role"></select>
+      </div>
+
       <div class="actions">
         <button class="cta cta--inline" id="add-resumes" type="button" data-nav="intake">Add resumes</button>
         <button class="ghost" id="make-role" type="button" data-nav="role">New role</button>
@@ -108,6 +113,11 @@
         </div>
         <span class="circle circle--ghost" aria-hidden="true"></span>
       </header>
+
+      <div class="rolebar rolebar--queue" id="queue-rolebar">
+        <label class="rolebar__label" for="queue-role-select">Role</label>
+        <select class="rolebar__select" id="queue-role-select" aria-label="Filter queue by role"></select>
+      </div>
 
       <p class="caption caption--lead" id="queue-caption">Ranked by evidence</p>
       <h1 class="headline headline--queue">Waiting on you</h1>
@@ -145,7 +155,7 @@
       </header>
 
       <div class="hero hero--answer">
-        <div class="orb-slot orb--score is-still" id="score-orb" aria-hidden="true">
+        <div class="orb-slot orb--score orb--compact is-still" id="score-orb" aria-hidden="true">
           <div class="orb-art">
             <span class="orb__glow"></span>
             <img class="orb-fallback" src="assets/orb.png" alt="" width="600" height="600" decoding="async">
@@ -159,6 +169,7 @@
         </div>
         <p class="caption" id="answer-caption"></p>
         <h1 class="headline headline--answer" id="answer-headline"></h1>
+        <div class="answer-meta" id="answer-meta" hidden></div>
       </div>
 
       <div class="emptystate" id="answer-empty" hidden>
@@ -180,9 +191,9 @@
 
       <div class="override" id="override-zone">
         <h2 class="subhead">Correct a level</h2>
-        <p class="lede lede--tight">Move one criterion and write why. The reason is read by pattern,
-          in code: if it names something another document could have, the rule it becomes can be
-          applied to the whole batch.</p>
+        <p class="lede lede--tight">Applies to this candidate immediately. If a reusable rule is read
+          from your reason, you will preview affected candidates and approve before applying it
+          across the batch.</p>
         <div class="override__row">
           <select id="ovr-criterion" aria-label="Criterion"></select>
           <select id="ovr-level" aria-label="Level">
@@ -229,6 +240,7 @@
 
       <p class="caption" id="run-goal"></p>
       <h1 class="headline headline--queue" id="run-headline">What the agent did</h1>
+      <div class="run-pills" id="run-summary-pills" hidden></div>
 
       <div class="emptystate" id="run-empty" hidden>
         <p class="lede">No run yet. Start one from Today, or open a link to a finished run.</p>
@@ -248,8 +260,8 @@
       </div>
 
       <h2 class="subhead">The plan</h2>
-      <p class="lede lede--tight">Written before the first step ran, by a planner in code. Each step
-        says why it is there. A step that had nothing to do says so.</p>
+      <p class="lede lede--tight">Written before the first step ran (by Gemini when configured, else
+        deterministic code). Each step says why it is there, and skipped or added steps are marked.</p>
       <ol class="plan" id="run-plan"></ol>
 
       <h2 class="subhead">What it decided</h2>
@@ -469,6 +481,13 @@
   </section>
 
 </main>
+
+<nav class="mobilenav" id="mobilenav" aria-label="Primary navigation">
+  <button type="button" data-nav="today">Today</button>
+  <button type="button" data-nav="queue">Queue</button>
+  <button type="button" data-nav="run">Run</button>
+  <button type="button" data-nav="role">New role</button>
+</nav>
 
 <script src="assets/webgl-orb.js"></script>
 <script src="assets/fixtures.js"></script>

@@ -194,7 +194,9 @@
     var roles = [];
     try { roles = await API.getRoles(); } catch (err) { return; }
     if (!roles || !roles.length) return;
-    var roleId = roles[0].role;
+    var selected = window.SHORTLIST && window.SHORTLIST.state && window.SHORTLIST.state.role;
+    if (!selected && roles.length > 1) return;
+    var roleId = selected || roles[0].role;
     try {
       var loaded = await API.getRubric(roleId);
       if (state.proposal || !loaded || !loaded.rubric) return;

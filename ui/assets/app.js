@@ -80,24 +80,38 @@
                   rubric: "role", intake: "rubric", posting: "rubric" };
   var trail = [];
 
+  function buildUrl(view) {
+    var p = new URLSearchParams();
+    p.set("view", view || state.view || "today");
+    if (state.role) p.set("role", state.role);
+    if ((view === "answer" || view === "approve") && state.candidate) p.set("id", state.candidate);
+    if (state.filter) p.set("filter", state.filter);
+    if ((state.query || "").trim()) p.set("q", state.query.trim());
+    return "?" + p.toString();
+  }
+
   function show(view, opts) {
     var el = $('.view[data-view="' + view + '"]');
     if (!el) return;
-    if (!opts || !opts.silent) {
+    opts = opts || {};
+    if (!opts.silent && !opts.fromPopstate) {
       if (state.view && state.view !== view) trail.push(state.view);
       if (trail.length > 20) trail.shift();
     }
     $$(".view").forEach(function (v) { v.classList.toggle("is-active", v === el); });
     state.view = view;
     document.title = "Shortlist — " + view;
-    /* a screen that shows counts or rows reads them again when it is shown:
-       after a batch lands, Today must not still say zero */
+    $$("#mobilenav button").forEach(function (b) {
+      b.classList.toggle("is-active", b.getAttribute("data-nav") === view);
+    });
     if (view === "today") renderToday();
     if (view === "queue") renderQueue();
     if (view === "run") renderRun();
-    if (history.replaceState) history.replaceState(null, "", "?view=" + view);
-    /* a view that was hidden at boot still has its canvas at 0: mount it now
-       that it has a size, once layout has run */
+    if (!opts.fromPopstate) {
+      var nextUrl = buildUrl(view);
+      if (opts.replace && history.replaceState) history.replaceState({ view: view, id: state.candidate, role: state.role, filter: state.filter, q: state.query }, "", nextUrl);
+      else if (history.pushState) history.pushState({ view: view, id: state.candidate, role: state.role, filter: state.filter, q: state.query }, "", nextUrl);
+    }
     requestAnimationFrame(function () { requestAnimationFrame(mountOrbs); });
     if (window.FLOW && window.FLOW.onShow) window.FLOW.onShow(view);
   }
@@ -132,12 +146,29 @@
     await renderPrimaryAction();
   }
 
+  async function syncRoleSelectors(roles) {
+    if (!roles) {
+      try { roles = (await API.getRoles()) || []; } catch (e) { roles = []; }
+    }
+    var optsHtml = '<option value="">All roles (' + roles.length + ')</option>' +
+      roles.map(function (r) {
+        return '<option value="' + esc(r.role) + '">' + esc(r.name || r.role) + "</option>";
+      }).join("");
+    ["#today-role-select", "#queue-role-select"].forEach(function (sel) {
+      var el = $(sel);
+      if (!el) return;
+      el.innerHTML = optsHtml;
+      el.value = state.role || "";
+    });
+  }
+
   /* Without a rubric there is nothing to score against, so the lead action is the
      one that creates one. The other action is not hidden: it is disabled, and it
      says why. */
   async function renderPrimaryAction() {
     var roles = [];
     try { roles = (await API.getRoles()) || []; } catch (e) { roles = []; }
+    await syncRoleSelectors(roles);
     var hasRubric = roles.length > 0;
     state.hasRubric = hasRubric;
     var add = $("#add-resumes");
@@ -226,35 +257,43 @@
     if (anyFilter()) { paintAlmost([]); paintFlags([]); paintUnreadable([]); }
     else renderExtras();
 
-    // the candidate under review sits in the middle, lit; the rest recede
-    var others = list.filter(function (c) { return c.id !== active.id; })
-      .sort(function (a, b) { return b.score - a.score; });
-    // the active card sits between its neighbours; when a filter leaves one or
-    // two cards the row simply centres, with no placeholder taking up space
-    var slots = [others[0], active, others[1]].filter(Boolean);
-    slots.forEach(appendCard);
+    // Render all filtered candidates in ranked order as a compact, scannable list.
+    var sorted = list.slice().sort(function (a, b) {
+      var sa = a.score == null ? -1 : a.score;
+      var sb = b.score == null ? -1 : b.score;
+      return sb - sa;
+    });
+    sorted.forEach(appendCard);
 
     function appendCard(c) {
       var b = document.createElement("button");
       b.type = "button";
-      b.className = "qcard" + (c.id === state.activeId ? " is-active" : " is-side");
+      var isAct = c.id === state.activeId;
+      b.className = "qcard" + (isAct ? " is-active" : "");
+      if (isAct) b.setAttribute("aria-current", "true");
       b.dataset.id = c.id;
-      b.style.setProperty("--v", fmt(c.score) + "%");
+      var scoreText = (c.score == null) ? "—" : fmt(c.score);
+      var pct = (c.score == null) ? 0 : fmt(c.score);
+      b.style.setProperty("--v", pct + "%");
       b.innerHTML =
         '<div class="qcard__top">' +
           '<div><div class="qcard__name">' + esc(c.name) + "</div>" +
           '<div class="qcard__role">' + esc(c.role_name || "Senior Backend Engineer") + "</div></div>" +
-          '<div class="qcard__score">' + fmt(c.score) + "</div>" +
+          '<div class="qcard__score">' + scoreText + "</div>" +
         "</div>" +
         '<p class="qcard__line">' + esc(c.headline) + "</p>" +
         '<div class="qcard__foot">' +
-          (c.blocked ? '<span class="tag"><i></i>Blocked</span>' : '<span class="tag">Above the line</span>') +
+          (c.blocked
+            ? '<span class="tag tag--blocked">Blocked' +
+              (c.blocked_by && c.blocked_by.length ? ": " + esc(c.blocked_by.join(", ")) : "") + "</span>"
+            : '<span class="tag tag--ok">Above the line</span>') +
+          (c.has_draft ? '<span class="tag"><i></i>Draft ready</span>' : "") +
           '<span class="tag">' + esc(c.document) + "</span>" +
+          '<span class="qcard__open">Review evidence \u2192</span>' +
         "</div>" +
         '<span class="qcard__bar"><i></i></span>';
       b.addEventListener("click", function () {
-        if (c.id === state.activeId) openCandidate(c.id);
-        else { state.activeId = c.id; renderQueue(); }
+        openCandidate(c.id);
       });
       stack.appendChild(b);
     }
@@ -588,6 +627,22 @@
       ? "This document has no score."
       : "Why is " + displayName + " at " + fmt(c.score) + "?";
     $("#answer-role").textContent = c.role_name || "";
+    var metaEl = $("#answer-meta");
+    if (metaEl) {
+      metaEl.hidden = false;
+      if (noScore) {
+        metaEl.innerHTML = '<span class="tag tag--blocked">' +
+          esc(c.state === "needs_ocr" ? "Unreadable file" : "Score refused") + "</span>" +
+          '<span class="answer-meta__explain">No rubric score was computed for this document.</span>';
+      } else {
+        var mhTag = c.blocked
+          ? '<span class="tag tag--blocked">Must-haves blocked: ' +
+            esc((c.blocked_by || []).join(", ") || "missing requirement") + "</span>"
+          : '<span class="tag tag--ok">Must-haves passed</span>';
+        metaEl.innerHTML = mhTag +
+          '<span class="answer-meta__explain">Weighted rubric score (0–100) from verbatim evidence; must-haves are pass/fail gates.</span>';
+      }
+    }
     /* the approve sheet is drawn over the same candidate: its dimmed copy follows
        the same values, so the sheet never names a different person than the orb */
     $("#approve-brand").textContent = displayName;
@@ -677,31 +732,80 @@
         var chosenLabel = chosen && chosen.selectedIndex >= 0
           ? chosen.options[chosen.selectedIndex].textContent.split(" \u00b7 ")[0] : criterion;
         var out = await API.setOverride(id, criterion, level, reason);
-        var line = out.rule_extracted
-          ? "Rule learned: when a document " + (out.rule.kind === "absence" ? "does not mention " : "mentions ") +
-            "\u201c" + out.rule.keyword + "\u201d, that criterion is a " + out.rule.level + "."
-          : "No rule was read from that reason, so the override stays on this candidate only.";
-        var summary = null;
-        if (out.rule_extracted) {
-          var runs = (await API.getRuns()) || [];
-          if (runs.length) summary = await API.reapplyRules(runs[0].id);
-        }
-        var moved = summary ? summary.moved : [];
+        var kw = (out.rule && out.rule.keyword) ? String(out.rule.keyword).toLowerCase() : "";
+        var likelyMatches = kw
+          ? (state.all || []).filter(function (row) {
+              if (row.id === id) return false;
+              var hay = [row.headline, row.document, (row.evidence || []).join(" ")].join(" ").toLowerCase();
+              var hasKw = hay.indexOf(kw) >= 0;
+              return out.rule.kind === "absence" ? !hasKw : hasKw;
+            })
+          : [];
         if (result) {
           result.hidden = false;
-          result.innerHTML = "<p><b>" + esc(chosenLabel) + "</b> is now level " + level +
-            " for this candidate.</p><p>" + esc(line) + "</p>" +
-            (summary ? "<p><b>" + count(summary.rules, "rule") + "</b> stored. <b>" +
-              count(summary.candidates, "candidate") + "</b> re-scored. <b>" +
-              count(moved.length, "candidate") + "</b> moved.</p>" : "") +
-            (moved.length ? "<ul>" + moved.map(function (entry) {
-              var name = (state.all || []).filter(function (row) { return row.id === entry.id; })[0];
-              var label = name ? name.name : entry.id.slice(0, 8);
-              return "<li>" + esc(label) + " \u00b7 " + entry.before + " \u2192 " + entry.after +
-                (entry.changes && entry.changes.length
-                  ? " (" + esc(entry.changes[0].criterion_id) + " " + entry.changes[0].before +
-                    " \u2192 " + entry.changes[0].after + ")" : "") + "</li>";
-            }).join("") + "</ul>" : "");
+          if (out.rule_extracted && out.rule) {
+            var ruleLine = "Rule preview: when a document " +
+              (out.rule.kind === "absence" ? "does not mention " : "mentions ") +
+              "\u201c" + out.rule.keyword + "\u201d, set " + chosenLabel + " to level " + out.rule.level + ".";
+            var affectLine = likelyMatches.length
+              ? "May affect " + count(likelyMatches.length, "other candidate") + ": " +
+                likelyMatches.slice(0, 5).map(function (m) { return esc(m.name); }).join(", ") +
+                (likelyMatches.length > 5 ? "…" : "") + "."
+              : "All candidates in the active batch will be checked against this rule.";
+            result.innerHTML =
+              "<p><b>" + esc(chosenLabel) + "</b> is now level " + level + " for this candidate.</p>" +
+              '<div class="override__preview">' +
+                "<p><b>" + esc(ruleLine) + "</b></p>" +
+                "<p>" + affectLine + "</p>" +
+                '<div class="override__act">' +
+                  '<button class="ghost ghost--sm" id="ovr-apply-batch" type="button">Approve &amp; apply rule to batch</button>' +
+                  '<button class="ghost ghost--sm" id="ovr-keep-single" type="button">Keep on this candidate only</button>' +
+                "</div>" +
+              "</div>";
+            var applyBtn = $("#ovr-apply-batch");
+            var keepBtn = $("#ovr-keep-single");
+            if (keepBtn) {
+              keepBtn.addEventListener("click", function () {
+                result.innerHTML = "<p><b>" + esc(chosenLabel) + "</b> is now level " + level +
+                  " for this candidate. The rule was not applied across the batch.</p>";
+              });
+            }
+            if (applyBtn) {
+              applyBtn.addEventListener("click", async function () {
+                applyBtn.disabled = true;
+                applyBtn.textContent = "Applying\u2026";
+                try {
+                  var runs = (await API.getRuns()) || [];
+                  if (!runs.length) {
+                    result.innerHTML = "<p>No run exists yet for this role to reapply across.</p>";
+                    return;
+                  }
+                  var summary = await API.reapplyRules(runs[0].id);
+                  var moved = summary ? summary.moved : [];
+                  result.innerHTML =
+                    "<p><b>" + count(summary.rules, "rule") + "</b> active. <b>" +
+                    count(summary.candidates, "candidate") + "</b> re-scored. <b>" +
+                    count(moved.length, "candidate") + "</b> moved.</p>" +
+                    (moved.length ? "<ul>" + moved.map(function (entry) {
+                      var name = (state.all || []).filter(function (row) { return row.id === entry.id; })[0];
+                      var label = name ? name.name : entry.id.slice(0, 8);
+                      return "<li>" + esc(label) + " \u00b7 " + entry.before + " \u2192 " + entry.after +
+                        (entry.changes && entry.changes.length
+                          ? " (" + esc(entry.changes[0].criterion_id) + " " + entry.changes[0].before +
+                            " \u2192 " + entry.changes[0].after + ")" : "") + "</li>";
+                    }).join("") + "</ul>" : "<p>No other candidate scores changed.</p>");
+                  await renderAnswer(id);
+                  await renderQueue();
+                  await renderToday();
+                } catch (applyErr) {
+                  if (status) { status.hidden = false; status.textContent = applyErr.message; }
+                }
+              });
+            }
+          } else {
+            result.innerHTML = "<p><b>" + esc(chosenLabel) + "</b> is now level " + level +
+              " for this candidate.</p><p>No reusable rule was read from that reason, so the override stays on this candidate only.</p>";
+          }
         }
         $("#ovr-reason").value = "";
         await renderAnswer(id);          /* the score now carries the override */
@@ -817,9 +921,11 @@
 
   function paintRun(run, names) {
     var empty = $("#run-empty"), plan = $("#run-plan"), log = $("#run-log"), result = $("#run-result");
+    var pills = $("#run-summary-pills");
     if (!empty || !plan) return;
     if (!run) {
       empty.hidden = false;
+      if (pills) { pills.hidden = true; pills.innerHTML = ""; }
       plan.innerHTML = ""; log.innerHTML = ""; result.innerHTML = "";
       $("#run-sub").textContent = "no run yet";
       $("#run-goal").textContent = "";
@@ -829,7 +935,21 @@
     empty.hidden = true;
     $("#run-sub").textContent = run.status + " \u00b7 " + whenLocal(run.created_at);
     $("#run-goal").textContent = "\u201c" + run.goal + "\u201d";
-    plan.innerHTML = (run.plan || []).map(planMarkup).join("");
+    var steps = run.plan || [];
+    if (pills) {
+      var doneN = steps.filter(function (s) { return s.state === "done"; }).length;
+      var skipN = steps.filter(function (s) { return s.state === "skipped"; }).length;
+      var addN = steps.filter(function (s) { return !!s.inserted; }).length;
+      var revN = (run.log || []).filter(function (r) { return r.action === "revised"; }).length;
+      pills.hidden = false;
+      pills.innerHTML =
+        '<span class="run-pill">Planned ' + steps.length + "</span>" +
+        '<span class="run-pill run-pill--done">Done ' + doneN + "</span>" +
+        '<span class="run-pill run-pill--skipped">Skipped ' + skipN + "</span>" +
+        (addN ? '<span class="run-pill">Added ' + addN + "</span>" : "") +
+        (revN ? '<span class="run-pill run-pill--revised">Critic revised ' + revN + "</span>" : "");
+    }
+    plan.innerHTML = steps.map(planMarkup).join("");
     log.innerHTML = (run.log || []).map(logMarkup).join("");
     result.innerHTML = resultMarkup(run.result, names || {});
     paintQuestion(run);
@@ -894,10 +1014,19 @@
       $("#delete-name").textContent = (c && c.name) ? c.name : "this candidate";
       panel.hidden = false;
       open.hidden = true;
+      if (no) no.focus();
     });
     if (no) no.addEventListener("click", function () {
       panel.hidden = true;
       open.hidden = false;
+      open.focus();
+    });
+    panel.addEventListener("keydown", function (e) {
+      if (e.key === "Escape") {
+        panel.hidden = true;
+        open.hidden = false;
+        open.focus();
+      }
     });
     if (yes) yes.addEventListener("click", async function () {
       var id = state.candidate;
@@ -1060,13 +1189,40 @@
   });
 
   document.addEventListener("keydown", function (e) {
-    if (e.target.isContentEditable) return;
+    if (e.target.isContentEditable || e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA" || e.target.tagName === "SELECT") return;
     var k = e.key.toLowerCase();
     if (k === "h") show("today");
-    if (k === "j") { show("queue"); renderQueue(); }
+    if (k === "j") { show("queue"); }
     if (k === "k") { show("answer"); renderAnswer(state.candidate); }
     if (k === "a") { show("approve"); renderAnswer(state.candidate); }
-    if (e.key === "Enter" && state.view === "queue") openCandidate(state.activeId);
+    if (e.key === "Enter" && state.view === "queue" && state.activeId) openCandidate(state.activeId);
+    if (e.key === "Escape" && state.view === "approve") goBack();
+  });
+
+  ["#today-role-select", "#queue-role-select"].forEach(function (sel) {
+    var el = $(sel);
+    if (!el) return;
+    el.addEventListener("change", async function () {
+      state.role = el.value || null;
+      ["#today-role-select", "#queue-role-select"].forEach(function (other) {
+        var o = $(other);
+        if (o && o.value !== (state.role || "")) o.value = state.role || "";
+      });
+      await renderToday();
+      await renderQueue();
+      if (history.replaceState) history.replaceState({ view: state.view, id: state.candidate, role: state.role, filter: state.filter, q: state.query }, "", buildUrl(state.view));
+    });
+  });
+
+  window.addEventListener("popstate", async function (e) {
+    var p = new URLSearchParams(location.search);
+    var v = (e.state && e.state.view) || p.get("view") || "today";
+    state.role = (e.state && e.state.role !== undefined) ? e.state.role : (p.get("role") || null);
+    state.filter = (e.state && e.state.filter !== undefined) ? e.state.filter : (p.get("filter") || null);
+    state.query = (e.state && e.state.q !== undefined) ? e.state.q : (p.get("q") || "");
+    var id = (e.state && e.state.id) || p.get("id");
+    if (id) { state.candidate = id; state.activeId = id; await renderAnswer(id); }
+    show(v, { fromPopstate: true });
   });
 
   /* ── boot ────────────────────────────────────────────────── */
@@ -1107,6 +1263,8 @@
     var q = new URLSearchParams(location.search);
     var view = q.get("view");
     var id = q.get("id");
+    var role = q.get("role");
+    if (role) state.role = role;
     var query = q.get("q");
     if (query) state.query = query;
     var filter = q.get("filter");
@@ -1116,15 +1274,14 @@
     syncFilterPills();
     await renderQueue();
     if (id) {
-      /* an explicit id wins: a quarantined or unreadable candidate is not in the
-         ranked queue, and opening one by link must not fall back to the top card */
       state.activeId = id;
       state.candidate = id;
       await renderAnswer(id);
     } else if (state.hasQueue && state.activeId) {
       await renderAnswer(state.activeId);
     }
-    if (view && $('.view[data-view="' + view + '"]')) show(view);
+    if (view && $('.view[data-view="' + view + '"]')) show(view, { replace: true });
+    else if (history.replaceState) history.replaceState({ view: state.view, id: state.candidate, role: state.role, filter: state.filter, q: state.query }, "", buildUrl(state.view));
     // mount after the first layout, so each canvas already has its real size
     requestAnimationFrame(function () { requestAnimationFrame(mountOrbs); });
     if (window.FLOW && window.FLOW.onShow) window.FLOW.onShow(view);
