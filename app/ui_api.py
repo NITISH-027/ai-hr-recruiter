@@ -37,7 +37,7 @@ from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, UploadFi
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
-from . import almost, audit, batch, retention, service
+from . import agent, almost, audit, batch, overrides, retention, service
 from .config import Settings, settings as load_settings
 from .db import Database
 from .extraction import injection
@@ -267,12 +267,26 @@ def create_app(settings: Settings | None = None, db: Database | None = None,
         else:
             headline = (f"{evidenced} of {len(rows)} criteria evidenced, "
                         f"{quote_count} quotes")
+        # a reviewer's override changes the number this row shows: the stored run
+        # is what was computed, the effective score is what stands
+        score = float(run["score"])
+        try:
+            eff = overrides.effective(conn, application, rubric)
+            if eff["applied"]:
+                score = eff["score"]
+                blocked = not eff["must_have_pass"]
+                if blocked:
+                    labels = [c.label for c in rubric.criteria
+                              if c.must_have and eff["levels"].get(c.id, 0) < 2]
+                    headline = "Blocked on " + ", ".join(labels[:2])
+        except overrides.OverrideError:
+            pass
         return {
             "id": application["id"],
             "name": _candidate_name(document["text"], application["candidate_email"], document["sha256"]),
             "role_name": rubric.name,
             "email": _mask_email(application["candidate_email"]),
-            "score": run["score"],
+            "score": score,
             "headline": headline,
             "status": "waiting" if application["state"] == "awaiting_review" else application["state"],
             "state": application["state"],
@@ -347,6 +361,27 @@ def create_app(settings: Settings | None = None, db: Database | None = None,
             "anomalies": card["anomalies"],
             "draft_kind": DRAFT_KIND_BLOCKED if row["blocked"] else DRAFT_KIND_PASSING,
         })
+        # the overrides that produced this number, criterion by criterion
+        try:
+            eff = overrides.effective(conn, application, service.rubric_for(conn, application))
+        except overrides.OverrideError:
+            eff = {"applied": []}
+        row["overrides"] = eff["applied"]
+        if eff["applied"]:
+            row["stored_score"] = eff["stored_score"]
+            row["score"] = eff["score"]
+            row["must_have_pass"] = eff["must_have_pass"]
+            row["blocked_by"] = eff["blocked_by"]
+            by_criterion = {item["criterion_id"]: item for item in eff["applied"]}
+            for item in row["criteria"]:
+                change = by_criterion.get(item["key"])
+                if change:
+                    item["stored_level"] = change["before"]
+                    item["level"] = change["after"]
+                    item["score"] = _level_percent(change["after"])
+                    item["overridden"] = True
+                    item["override_reason"] = change["reason"]
+                    item["gap"] = change["after"] <= 0
         return row
 
     def _unreadable_detail(conn: Any, application: Any) -> dict:
@@ -533,6 +568,74 @@ def create_app(settings: Settings | None = None, db: Database | None = None,
             return _unreadable_detail(conn, application)
         return _candidate_detail(conn, application)
 
+    # ------------------------------------------------------------- agent runs
+    @app.post("/api/runs", status_code=201)
+    def start_run(payload: dict | None = None, conn: Any = Depends(_conn)) -> dict:
+        """Plan a run over this role's batch, execute it, and return it whole.
+
+        The planner is deterministic: no model is asked what to do. Execution is
+        synchronous because the steps are cheap when the batch is already read,
+        and a run the reviewer has to poll for is a worse demo than one that is
+        simply finished when it answers.
+        """
+        payload = payload or {}
+        goal = str(payload.get("goal") or "").strip()
+        role_id = str(payload.get("role_id") or "").strip()
+        if not role_id:
+            row = conn.execute("SELECT id FROM role ORDER BY id LIMIT 1").fetchone()
+            role_id = row["id"] if row else ""
+        try:
+            run = agent.create_run(conn, role_id=role_id, goal=goal)
+        except agent.RunError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except UnknownRole as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return agent.execute(conn, run_id=run["id"], model=app.state.model, actor=reviewer_id)
+
+    @app.get("/api/runs")
+    def list_runs(conn: Any = Depends(_conn)) -> list[dict]:
+        rows = conn.execute(
+            "SELECT id, role_id, goal, status, created_at, finished_at FROM run"
+            " ORDER BY created_at DESC, rowid DESC LIMIT 20"
+        ).fetchall()
+        return [dict(row) for row in rows]
+
+    @app.post("/api/runs/{run_id}/reapply")
+    def reapply_rules(run_id: str, conn: Any = Depends(_conn)) -> dict:
+        """Apply every stored rule to the whole batch, and record who moved and why."""
+        run = agent.get_run(conn, run_id)
+        if run is None:
+            raise HTTPException(status_code=404, detail=f"no such run: {run_id}")
+        summary = overrides.reapply(conn, role_id=run["role_id"], reviewer=reviewer_id, run_id=run_id)
+        summary["run"] = agent.get_run(conn, run_id)
+        return summary
+
+    @app.post("/api/runs/{run_id}/answer")
+    def answer_question(run_id: str, payload: dict | None = None,
+                        conn: Any = Depends(_conn)) -> dict:
+        """Answer the run's question, apply it, and let the run carry on."""
+        payload = payload or {}
+        question_id = str(payload.get("question_id") or "").strip()
+        answer_kind = str(payload.get("answer") or "").strip()
+        text = str(payload.get("text") or "").strip()
+        run = agent.get_run(conn, run_id)
+        if run is None:
+            raise HTTPException(status_code=404, detail=f"no such run: {run_id}")
+        try:
+            applied = agent.questions.answer(conn, run_id=run_id, question_id=question_id,
+                                             answer_kind=answer_kind, text=text, reviewer=reviewer_id)
+        except overrides.OverrideError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        resumed = agent.execute(conn, run_id=run_id, model=app.state.model, actor=reviewer_id)
+        return {"applied": applied, "run": resumed}
+
+    @app.get("/api/runs/{run_id}")
+    def one_run(run_id: str, conn: Any = Depends(_conn)) -> dict:
+        run = agent.get_run(conn, run_id)
+        if run is None:
+            raise HTTPException(status_code=404, detail=f"no such run: {run_id}")
+        return run
+
     @app.delete("/api/candidates/{candidate_id}")
     def delete_candidate(candidate_id: str, conn: Any = Depends(_conn)) -> dict:
         """Remove this candidate's data: rows, document text and the file on disk.
@@ -550,6 +653,49 @@ def create_app(settings: Settings | None = None, db: Database | None = None,
                 return {"id": candidate_id, "deleted": False, "already_deleted": True}
             raise HTTPException(status_code=404, detail=f"no such candidate: {candidate_id}")
         return result
+
+    @app.post("/api/candidates/{candidate_id}/override")
+    def set_override(candidate_id: str, payload: dict | None = None,
+                     conn: Any = Depends(_conn)) -> dict:
+        """A reviewer moves one criterion and writes why. The why may become a rule.
+
+        The rule is read from the reason by pattern matching in code. There is no
+        model in this path, and a reason that names no condition produces no rule:
+        the answer says so, and the override stays on this candidate alone.
+        """
+        payload = payload or {}
+        criterion_id = str(payload.get("criterion") or "").strip()
+        reason = str(payload.get("reason") or "").strip()
+        try:
+            level = int(payload.get("level"))
+        except (TypeError, ValueError):
+            raise HTTPException(status_code=400, detail="level must be 0, 1, 2 or 3") from None
+        application = _application(conn, candidate_id)
+        rubric = service.rubric_for(conn, application)
+        if rubric.criterion(criterion_id) is None:
+            raise HTTPException(status_code=400,
+                                detail=f"no criterion {criterion_id!r} in rubric {rubric.role}@{rubric.version}")
+        before = overrides.effective(conn, application, rubric)
+        try:
+            override = overrides.save_override(conn, application_id=candidate_id, criterion_id=criterion_id,
+                                               level=level, reason=reason, reviewer=reviewer_name)
+        except overrides.OverrideError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        rule = overrides.extract_rule(reason, criterion_id, level)
+        saved_rule = None
+        if rule:
+            saved_rule = overrides.save_rule(conn, role_id=application["role_id"], rule=rule,
+                                             source_application_id=candidate_id, reason=reason)
+        after = overrides.effective(conn, application, rubric)
+        return {
+            "override": override,
+            "rule": saved_rule,
+            "rule_extracted": bool(saved_rule),
+            "rule_note": ("A rule was read from the reason and can be applied to the batch."
+                          if saved_rule else
+                          "No rule was read from that reason, so the override stays on this candidate only."),
+            "score": {"before": before["score"], "after": after["score"]},
+        }
 
     @app.get("/api/candidates/{candidate_id}/draft")
     def candidate_draft(candidate_id: str, conn: Any = Depends(_conn)) -> dict:

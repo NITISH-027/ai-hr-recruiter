@@ -323,3 +323,92 @@ CREATE TABLE IF NOT EXISTS calibration_run (
     report         TEXT NOT NULL,
     created_at     TEXT NOT NULL
 );
+
+-- ------------------------------------------------------------ agent runs
+-- A run is one pass over a batch with a stated goal. Its plan and its decision
+-- log are both stored, because a run that cannot say what it did and skipped is
+-- not accountable. The log is append-only, like the audit trail.
+CREATE TABLE IF NOT EXISTS run (
+    id          TEXT PRIMARY KEY,
+    role_id     TEXT NOT NULL REFERENCES role(id),
+    goal        TEXT NOT NULL,
+    status      TEXT NOT NULL CHECK (status IN
+                    ('planning','running','waiting_for_answer','done','failed')),
+    plan        TEXT NOT NULL DEFAULT '[]',
+    result      TEXT,
+    created_at  TEXT NOT NULL,
+    finished_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_run_role ON run(role_id, created_at);
+
+CREATE TABLE IF NOT EXISTS run_decision (
+    id      TEXT PRIMARY KEY,
+    run_id  TEXT NOT NULL REFERENCES run(id),
+    seq     INTEGER NOT NULL,
+    ts      TEXT NOT NULL,
+    step    TEXT NOT NULL,
+    action  TEXT NOT NULL,
+    target  TEXT,
+    reason  TEXT NOT NULL CHECK (length(trim(reason)) > 0),
+    outcome TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_run_decision_run ON run_decision(run_id, seq);
+
+CREATE TRIGGER IF NOT EXISTS trg_run_decision_no_update
+BEFORE UPDATE ON run_decision
+BEGIN SELECT RAISE(ABORT, 'run_decision is append-only'); END;
+
+CREATE TRIGGER IF NOT EXISTS trg_run_decision_no_delete
+BEFORE DELETE ON run_decision
+BEGIN SELECT RAISE(ABORT, 'run_decision is append-only'); END;
+
+-- ------------------------------------------------ reviewer overrides and rules
+-- An override is a reviewer's own decision on one candidate. A rule is that
+-- decision generalised from the written reason by pattern matching in code. Both
+-- are kept: the override always applies to its candidate, the rule can be applied
+-- to the batch.
+CREATE TABLE IF NOT EXISTS criterion_override (
+    id             TEXT PRIMARY KEY,
+    application_id TEXT NOT NULL REFERENCES application(id),
+    criterion_id   TEXT NOT NULL,
+    level          INTEGER NOT NULL CHECK (level BETWEEN 0 AND 3),
+    reason         TEXT NOT NULL CHECK (length(trim(reason)) > 0),
+    reviewer       TEXT NOT NULL,
+    rule_id        TEXT,
+    source         TEXT NOT NULL DEFAULT 'reviewer' CHECK (source IN ('reviewer','rule')),
+    created_at     TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_override_application ON criterion_override(application_id);
+
+CREATE TABLE IF NOT EXISTS rule (
+    id                    TEXT PRIMARY KEY,
+    role_id               TEXT NOT NULL REFERENCES role(id),
+    criterion_id          TEXT NOT NULL,
+    kind                  TEXT NOT NULL CHECK (kind IN ('presence','absence')),
+    keyword               TEXT NOT NULL,
+    level                 INTEGER NOT NULL CHECK (level BETWEEN 0 AND 3),
+    source_application_id TEXT NOT NULL,
+    reason_excerpt        TEXT NOT NULL,
+    created_at            TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_rule_role ON rule(role_id, created_at);
+
+-- ------------------------------------------------------- run questions
+-- When a criterion's number rests on thin or contradictory evidence, the run
+-- stops and asks one question instead of guessing. Three at most per run; the
+-- rest are carried to the summary as unresolved, with the reason.
+CREATE TABLE IF NOT EXISTS run_question (
+    id             TEXT PRIMARY KEY,
+    run_id         TEXT NOT NULL REFERENCES run(id),
+    seq            INTEGER NOT NULL,
+    application_id TEXT NOT NULL,
+    criterion_id   TEXT NOT NULL,
+    text           TEXT NOT NULL,
+    options        TEXT NOT NULL,
+    evidence       TEXT NOT NULL DEFAULT '[]',
+    answer         TEXT,
+    answer_kind    TEXT,
+    created_at     TEXT NOT NULL,
+    answered_at    TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_run_question_run ON run_question(run_id, seq);

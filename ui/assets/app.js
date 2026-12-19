@@ -94,6 +94,7 @@
        after a batch lands, Today must not still say zero */
     if (view === "today") renderToday();
     if (view === "queue") renderQueue();
+    if (view === "run") renderRun();
     if (history.replaceState) history.replaceState(null, "", "?view=" + view);
     /* a view that was hidden at boot still has its canvas at 0: mount it now
        that it has a size, once layout has run */
@@ -619,6 +620,7 @@
     $("#answer-facts").innerHTML = factsHtml;
     $("#answer-facts").hidden = !factsHtml;
 
+    fillOverrideControls(c);
     var res = await API.getDraft(c.id);
     if (token !== answerToken) return c;             /* the route moved on */
     paintDraft(c, res);
@@ -634,6 +636,247 @@
       var shown = await renderAnswer(state.candidate);
       if (!shown || !shown.draft || shown.draft.status === "sent") return;
       show("approve");
+    });
+  }
+
+  /* ── the reviewer's correction, and the rule it becomes ───── */
+  function fillOverrideControls(c) {
+    var select = $("#ovr-criterion");
+    if (!select || !c) return;
+    var keep = select.value;
+    select.innerHTML = (c.criteria || []).map(function (row) {
+      return '<option value="' + esc(row.key) + '">' + esc(row.name) + " \u00b7 now " +
+        esc(String(row.level)) + "</option>";
+    }).join("");
+    if (keep && select.querySelector('option[value="' + keep + '"]')) select.value = keep;
+  }
+
+  function count(n, word) {
+    return n + " " + word + (n === 1 ? "" : "s");
+  }
+
+  function wireOverride() {
+    var save = $("#ovr-save");
+    if (!save) return;
+    save.addEventListener("click", async function () {
+      var id = state.candidate;
+      var criterion = $("#ovr-criterion").value;
+      var level = parseInt($("#ovr-level").value, 10);
+      var reason = $("#ovr-reason").value.trim();
+      var status = $("#ovr-status");
+      var result = $("#ovr-result");
+      if (!id || !criterion) return;
+      if (!reason) {
+        if (status) { status.hidden = false; status.textContent = "Write why. The reason is what a rule is read from."; }
+        return;
+      }
+      save.disabled = true;
+      if (status) { status.hidden = true; }
+      try {
+        var chosen = $("#ovr-criterion");
+        var chosenLabel = chosen && chosen.selectedIndex >= 0
+          ? chosen.options[chosen.selectedIndex].textContent.split(" \u00b7 ")[0] : criterion;
+        var out = await API.setOverride(id, criterion, level, reason);
+        var line = out.rule_extracted
+          ? "Rule learned: when a document " + (out.rule.kind === "absence" ? "does not mention " : "mentions ") +
+            "\u201c" + out.rule.keyword + "\u201d, that criterion is a " + out.rule.level + "."
+          : "No rule was read from that reason, so the override stays on this candidate only.";
+        var summary = null;
+        if (out.rule_extracted) {
+          var runs = (await API.getRuns()) || [];
+          if (runs.length) summary = await API.reapplyRules(runs[0].id);
+        }
+        var moved = summary ? summary.moved : [];
+        if (result) {
+          result.hidden = false;
+          result.innerHTML = "<p><b>" + esc(chosenLabel) + "</b> is now level " + level +
+            " for this candidate.</p><p>" + esc(line) + "</p>" +
+            (summary ? "<p><b>" + count(summary.rules, "rule") + "</b> stored. <b>" +
+              count(summary.candidates, "candidate") + "</b> re-scored. <b>" +
+              count(moved.length, "candidate") + "</b> moved.</p>" : "") +
+            (moved.length ? "<ul>" + moved.map(function (entry) {
+              var name = (state.all || []).filter(function (row) { return row.id === entry.id; })[0];
+              var label = name ? name.name : entry.id.slice(0, 8);
+              return "<li>" + esc(label) + " \u00b7 " + entry.before + " \u2192 " + entry.after +
+                (entry.changes && entry.changes.length
+                  ? " (" + esc(entry.changes[0].criterion_id) + " " + entry.changes[0].before +
+                    " \u2192 " + entry.changes[0].after + ")" : "") + "</li>";
+            }).join("") + "</ul>" : "");
+        }
+        $("#ovr-reason").value = "";
+        await renderAnswer(id);          /* the score now carries the override */
+        await renderQueue();
+        await renderToday();
+      } catch (err) {
+        if (status) { status.hidden = false; status.textContent = err.message; }
+      } finally {
+        save.disabled = false;
+      }
+    });
+  }
+
+  /* ── the run: plan, decisions, result ─────────────────────── */
+  var RUN_GOAL = "Screen this batch for the role and draft the outreach for the top of the list";
+
+  function planMarkup(step) {
+    var st = step.state || "pending";
+    var mark = st === "done" ? "\u2713" : (st === "skipped" ? "\u2013" : "\u00b7");
+    var cls = st === "done" ? " is-done" : (st === "skipped" ? " is-skipped" : "");
+    var tag = step.inserted ? '<span class="plan__tag">added by the run</span>' : "";
+    return '<li class="plan__step' + cls + '">' +
+      '<span class="plan__mark" aria-hidden="true">' + mark + "</span>" +
+      '<div><div class="plan__title">' + esc(step.title) + tag + "</div>" +
+        '<p class="plan__reason">' + esc(step.reason) + "</p></div>" +
+      '<div class="plan__detail">' + esc(step.detail || st) + "</div></li>";
+  }
+
+  function logMarkup(row) {
+    return '<div class="log__row"><div class="log__step">' + esc(row.step) + "</div>" +
+      '<div><div class="log__action">' + esc(row.action) + "</div>" +
+        '<p class="log__reason">' + esc(row.reason) + "</p>" +
+        (row.outcome ? '<p class="log__outcome">' + esc(row.outcome) + "</p>" : "") +
+      "</div></div>";
+  }
+
+  function listBlock(title, items) {
+    if (!items || !items.length) return "";
+    return "<h3>" + esc(title) + "</h3><ul>" +
+      items.map(function (item) { return "<li>" + esc(item) + "</li>"; }).join("") + "</ul>";
+  }
+
+  function resultMarkup(result, names) {
+    if (!result) return '<p class="lede">This run has not finished.</p>';
+    var cut = (result.shortlist || []).map(function (row) {
+      return (names[row.id] || row.id) + " \u00b7 " + row.score;
+    });
+    var flagged = (result.flagged || []).map(function (id) { return names[id] || id; });
+    var unreadable = (result.unreadable || []).map(function (id) { return names[id] || id; });
+    var batchLine = result.batch === 1 ? "1 candidate" : result.batch + " candidates";
+    return "<h3>Batch</h3><p class=\"lede lede--tight\">" + esc(batchLine) +
+      "; the cut is the top " + esc(String(result.cut)) + " above the line.</p>" +
+      listBlock("Did", result.did) +
+      listBlock("Deliberately did not", result.did_not) +
+      listBlock("Skipped, and why", result.skipped) +
+      listBlock("The cut", cut) +
+      listBlock("Held out of the ranking", flagged) +
+      listBlock("Unreadable, not scored", unreadable);
+  }
+
+  async function runNames() {
+    /* every id in a result needs a name: a held document and an unreadable file are
+       not in the queue, so the queue alone is not enough */
+    var names = {};
+    var queue = (await API.getQueue(null, state.role)) || [];
+    queue.forEach(function (row) { names[row.id] = row.name; });
+    var flags = (await API.getFlags()) || [];
+    flags.forEach(function (row) { names[row.id] = row.name || row.document; });
+    var unreadable = (await API.getUnreadable()) || [];
+    unreadable.forEach(function (row) {
+      names[row.id] = (row.name && row.name !== "Candidate") ? row.name : (row.document || row.name);
+    });
+    return names;
+  }
+
+  async function renderRun() {
+    var runs = (await API.getRuns()) || [];
+    var run = runs.length ? await API.getRun(runs[0].id) : null;
+    paintRun(run, await runNames());
+    return run;
+  }
+
+  function whenLocal(iso) {
+    if (!iso) return "";
+    var t = new Date(iso);
+    if (isNaN(t.getTime())) return String(iso).slice(0, 16).replace("T", " ");
+    return t.toLocaleString(undefined, { day: "numeric", month: "short", year: "numeric",
+                                         hour: "2-digit", minute: "2-digit" });
+  }
+
+  function paintQuestion(run) {
+    var box = $("#run-question");
+    if (!box) return;
+    var question = run && run.status === "waiting_for_answer"
+      ? (run.questions || []).filter(function (q) { return !q.answer; })[0] : null;
+    if (!question) { box.hidden = true; return; }
+    box.hidden = false;
+    $("#q-text").textContent = question.text;
+    var evidence = (question.evidence || [])[0];
+    $("#q-line").textContent = evidence
+      ? "The line: \u201c" + evidence.text + "\u201d" + (evidence.page ? " \u00b7 page " + evidence.page : "") +
+        " \u00b7 " + evidence.strength
+      : "";
+    var options = question.options || [];
+    var yes = $("#q-yes"), no = $("#q-no");
+    if (yes) yes.textContent = options[0] ? options[0].label : "Yes";
+    if (no) no.textContent = options[1] ? options[1].label : "No";
+    box.dataset.questionId = question.id;
+    box.dataset.runId = run.id;
+    box.dataset.yes = options[0] ? options[0].key : "";
+    box.dataset.no = options[1] ? options[1].key : "";
+  }
+
+  function paintRun(run, names) {
+    var empty = $("#run-empty"), plan = $("#run-plan"), log = $("#run-log"), result = $("#run-result");
+    if (!empty || !plan) return;
+    if (!run) {
+      empty.hidden = false;
+      plan.innerHTML = ""; log.innerHTML = ""; result.innerHTML = "";
+      $("#run-sub").textContent = "no run yet";
+      $("#run-goal").textContent = "";
+      paintQuestion(null);
+      return;
+    }
+    empty.hidden = true;
+    $("#run-sub").textContent = run.status + " \u00b7 " + whenLocal(run.created_at);
+    $("#run-goal").textContent = "\u201c" + run.goal + "\u201d";
+    plan.innerHTML = (run.plan || []).map(planMarkup).join("");
+    log.innerHTML = (run.log || []).map(logMarkup).join("");
+    result.innerHTML = resultMarkup(run.result, names || {});
+    paintQuestion(run);
+  }
+
+  function wireQuestion() {
+    var box = $("#run-question");
+    if (!box) return;
+    async function send(kind) {
+      var status = $("#q-status");
+      var text = ($("#q-reason").value || "").trim();
+      try {
+        var out = await API.answerQuestion(box.dataset.runId, box.dataset.questionId, kind, text);
+        if (status) {
+          status.hidden = false;
+          status.textContent = out.applied.note;
+        }
+        $("#q-reason").value = "";
+        paintRun(out.run, await runNames());
+        await renderQueue();
+        await renderToday();
+      } catch (err) {
+        if (status) { status.hidden = false; status.textContent = err.message; }
+      }
+    }
+    var yes = $("#q-yes"), no = $("#q-no");
+    if (yes) yes.addEventListener("click", function () { send(box.dataset.yes); });
+    if (no) no.addEventListener("click", function () { send(box.dataset.no); });
+  }
+
+  function wireRun() {
+    var start = $("#start-run");
+    if (!start) return;
+    start.addEventListener("click", async function () {
+      var line = $("#run-line");
+      start.disabled = true;
+      if (line) { line.hidden = false; line.textContent = "Planning and running\u2026"; }
+      try {
+        var run = await API.startRun(RUN_GOAL, state.role);
+        paintRun(run, await runNames());
+        if (line) line.textContent = "A run finished. Open it to see the plan and the decisions.";
+        show("run");
+      } catch (err) {
+        if (line) line.textContent = err.message;
+      } finally {
+        start.disabled = false;
+      }
     });
   }
 
@@ -906,9 +1149,12 @@
     showMode();
     wireDraftAction();
     wireDelete();
+    wireRun();
+    wireOverride();
+    wireQuestion();
     boot();
   });
-  else { showMode(); wireDraftAction(); wireDelete(); boot(); }
+  else { showMode(); wireDraftAction(); wireDelete(); wireRun(); wireOverride(); wireQuestion(); boot(); }
 
   async function refreshQueue(role) {
     state.role = role || null;

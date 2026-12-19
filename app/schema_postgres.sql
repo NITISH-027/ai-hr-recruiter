@@ -310,3 +310,88 @@ CREATE TABLE IF NOT EXISTS calibration_run (
     report         text NOT NULL,
     created_at     timestamptz NOT NULL
 );
+
+-- ------------------------------------------------------------ agent runs
+CREATE TABLE IF NOT EXISTS run (
+    id          uuid PRIMARY KEY,
+    role_id     text NOT NULL REFERENCES role(id),
+    goal        text NOT NULL,
+    status      text NOT NULL CHECK (status IN
+                    ('planning','running','waiting_for_answer','done','failed')),
+    plan        jsonb NOT NULL DEFAULT '[]',
+    result      jsonb,
+    created_at  timestamptz NOT NULL,
+    finished_at timestamptz
+);
+CREATE INDEX IF NOT EXISTS idx_run_role ON run(role_id, created_at);
+
+CREATE TABLE IF NOT EXISTS run_decision (
+    id      uuid PRIMARY KEY,
+    run_id  uuid NOT NULL REFERENCES run(id),
+    seq     integer NOT NULL,
+    ts      timestamptz NOT NULL,
+    step    text NOT NULL,
+    action  text NOT NULL,
+    target  text,
+    reason  text NOT NULL CHECK (length(trim(reason)) > 0),
+    outcome text
+);
+CREATE INDEX IF NOT EXISTS idx_run_decision_run ON run_decision(run_id, seq);
+
+CREATE OR REPLACE FUNCTION run_decision_is_append_only() RETURNS trigger AS $$
+BEGIN
+    RAISE EXCEPTION 'run_decision is append-only';
+END;
+$$ LANGUAGE plpgsql;
+
+DROP TRIGGER IF EXISTS trg_run_decision_no_update ON run_decision;
+CREATE TRIGGER trg_run_decision_no_update BEFORE UPDATE ON run_decision
+FOR EACH ROW EXECUTE FUNCTION run_decision_is_append_only();
+
+DROP TRIGGER IF EXISTS trg_run_decision_no_delete ON run_decision;
+CREATE TRIGGER trg_run_decision_no_delete BEFORE DELETE ON run_decision
+FOR EACH ROW EXECUTE FUNCTION run_decision_is_append_only();
+
+-- ------------------------------------------------ reviewer overrides and rules
+CREATE TABLE IF NOT EXISTS criterion_override (
+    id             uuid PRIMARY KEY,
+    application_id uuid NOT NULL REFERENCES application(id),
+    criterion_id   text NOT NULL,
+    level          integer NOT NULL CHECK (level BETWEEN 0 AND 3),
+    reason         text NOT NULL CHECK (length(trim(reason)) > 0),
+    reviewer       text NOT NULL,
+    rule_id        uuid,
+    source         text NOT NULL DEFAULT 'reviewer' CHECK (source IN ('reviewer','rule')),
+    created_at     timestamptz NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_override_application ON criterion_override(application_id);
+
+CREATE TABLE IF NOT EXISTS rule (
+    id                    uuid PRIMARY KEY,
+    role_id               text NOT NULL REFERENCES role(id),
+    criterion_id          text NOT NULL,
+    kind                  text NOT NULL CHECK (kind IN ('presence','absence')),
+    keyword               text NOT NULL,
+    level                 integer NOT NULL CHECK (level BETWEEN 0 AND 3),
+    source_application_id text NOT NULL,
+    reason_excerpt        text NOT NULL,
+    created_at            timestamptz NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_rule_role ON rule(role_id, created_at);
+
+-- ------------------------------------------------------- run questions
+CREATE TABLE IF NOT EXISTS run_question (
+    id             uuid PRIMARY KEY,
+    run_id         uuid NOT NULL REFERENCES run(id),
+    seq            integer NOT NULL,
+    application_id uuid NOT NULL,
+    criterion_id   text NOT NULL,
+    text           text NOT NULL,
+    options        jsonb NOT NULL,
+    evidence       jsonb NOT NULL DEFAULT '[]',
+    answer         text,
+    answer_kind    text,
+    created_at     timestamptz NOT NULL,
+    answered_at    timestamptz
+);
+CREATE INDEX IF NOT EXISTS idx_run_question_run ON run_question(run_id, seq);

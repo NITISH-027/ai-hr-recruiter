@@ -93,6 +93,22 @@ def seed_if_empty(settings: Settings) -> dict:
         except Exception as exc:  # one bad file must not stop a cold boot
             counts["failed"] += 1
             print(f"bootstrap: {filename}: {type(exc).__name__}: {exc}")
+
+    # One finished run over the seeded batch, so the run view has something real
+    # on a bare URL. It goes through the same planner and executor as any other,
+    # and it runs after every file has committed: a run cannot plan over rows that
+    # are still inside the seeding transaction.
+    from . import agent
+    try:
+        with database.tx() as conn:
+            run = agent.create_run(
+                conn, role_id=ROLE,
+                goal="Screen this batch for the role and draft the outreach for the top of the list")
+            finished = agent.execute(conn, run_id=run["id"], model=model, actor="bootstrap")
+        counts["run"] = finished["status"]
+    except Exception as exc:
+        counts["run"] = f"failed: {type(exc).__name__}"
+        print(f"the seeded run did not finish: {type(exc).__name__}: {exc}")
     return counts
 
 

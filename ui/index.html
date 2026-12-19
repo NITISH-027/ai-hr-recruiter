@@ -89,6 +89,8 @@
         </form>
       </div>
       <p class="tiny actions-note" id="action-note" role="status" hidden></p>
+      <p class="runline"><button class="linkbtn" id="start-run" type="button">Run the batch with a plan</button>
+        <span class="tiny" id="run-line" hidden></span></p>
       <div class="homebar" aria-hidden="true"></div>
     </div>
   </section>
@@ -176,6 +178,24 @@
         <span class="tiny" id="draft-note">Nothing leaves without your click.</span>
       </div>
 
+      <div class="override" id="override-zone">
+        <h2 class="subhead">Correct a level</h2>
+        <p class="lede lede--tight">Move one criterion and write why. The reason is read by pattern,
+          in code: if it names something another document could have, the rule it becomes can be
+          applied to the whole batch.</p>
+        <div class="override__row">
+          <select id="ovr-criterion" aria-label="Criterion"></select>
+          <select id="ovr-level" aria-label="Level">
+            <option value="0">0</option><option value="1">1</option>
+            <option value="2">2</option><option value="3">3</option>
+          </select>
+          <input id="ovr-reason" type="text" placeholder="Why? e.g. They only mention Postgres in a list">
+          <button class="ghost ghost--sm" id="ovr-save" type="button">Save override</button>
+        </div>
+        <p class="tiny" id="ovr-status" hidden></p>
+        <div class="override__result" id="ovr-result" hidden></div>
+      </div>
+
       <div class="danger-zone" id="delete-zone">
         <button class="linkbtn" id="delete-candidate" type="button">Delete this candidate's data</button>
         <div class="confirm" id="delete-confirm" hidden role="dialog" aria-modal="true"
@@ -190,6 +210,55 @@
         </div>
         <p class="tiny" id="delete-status" hidden></p>
       </div>
+    </div>
+  </section>
+
+  <!-- ── Run ───────────────────────────────────────────────── -->
+  <section class="view" data-view="run" aria-label="Run">
+    <div class="shell">
+      <header class="topbar">
+        <button class="circle" type="button" data-back aria-label="Back">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 6l-6 6 6 6"/></svg>
+        </button>
+        <div class="brand">
+          <span class="brand__spark" aria-hidden="true"></span>
+          <span class="brand__text"><b>Run</b><i id="run-sub">no run yet</i></span>
+        </div>
+        <span class="circle circle--ghost" aria-hidden="true"></span>
+      </header>
+
+      <p class="caption" id="run-goal"></p>
+      <h1 class="headline headline--queue" id="run-headline">What the agent did</h1>
+
+      <div class="emptystate" id="run-empty" hidden>
+        <p class="lede">No run yet. Start one from Today, or open a link to a finished run.</p>
+      </div>
+
+      <div class="question" id="run-question" hidden>
+        <p class="question__tag">One question, then the run carries on</p>
+        <p class="question__ask" id="q-text"></p>
+        <p class="question__line" id="q-line"></p>
+        <div class="question__act">
+          <button class="ghost ghost--sm" id="q-yes" type="button"></button>
+          <button class="ghost ghost--sm" id="q-no" type="button"></button>
+        </div>
+        <input id="q-reason" type="text"
+               placeholder="Optional: why? A reason with a condition in it becomes a rule">
+        <p class="tiny" id="q-status" hidden></p>
+      </div>
+
+      <h2 class="subhead">The plan</h2>
+      <p class="lede lede--tight">Written before the first step ran, by a planner in code. Each step
+        says why it is there. A step that had nothing to do says so.</p>
+      <ol class="plan" id="run-plan"></ol>
+
+      <h2 class="subhead">What it decided</h2>
+      <p class="lede lede--tight">One row per action, in order, append-only. The reason is required:
+        a decision without one is a bug.</p>
+      <div class="log" id="run-log"></div>
+
+      <h2 class="subhead">What this run did</h2>
+      <div class="resultcard" id="run-result"></div>
     </div>
   </section>
 

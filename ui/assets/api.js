@@ -209,6 +209,58 @@
       }
     },
 
+    async setOverride(candidateId, criterion, level, reason) {
+      var res = await fetch(API_BASE + "/api/candidates/" + encodeURIComponent(candidateId) + "/override", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ criterion: criterion, level: level, reason: reason })
+      });
+      var body = await res.json().catch(function () { return {}; });
+      if (!res.ok) throw new Error(body.detail || ("could not save the override (" + res.status + ")"));
+      return body;
+    },
+
+    async reapplyRules(runId) {
+      var res = await fetch(API_BASE + "/api/runs/" + encodeURIComponent(runId) + "/reapply", {
+        method: "POST", headers: { "content-type": "application/json" }
+      });
+      var body = await res.json().catch(function () { return {}; });
+      if (!res.ok) throw new Error(body.detail || ("could not reapply (" + res.status + ")"));
+      return body;
+    },
+
+    async getRuns() {
+      if (!LIVE) return [];
+      try { return (await request("/api/runs")) || []; } catch (e) { return []; }
+    },
+
+    async answerQuestion(runId, questionId, answer, text) {
+      var res = await fetch(API_BASE + "/api/runs/" + encodeURIComponent(runId) + "/answer", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ question_id: questionId, answer: answer, text: text || "" })
+      });
+      var body = await res.json().catch(function () { return {}; });
+      if (!res.ok) throw new Error(body.detail || ("could not answer (" + res.status + ")"));
+      return body;
+    },
+
+    async getRun(id) {
+      if (!LIVE) return null;
+      try { return await request("/api/runs/" + encodeURIComponent(id)); } catch (e) { return null; }
+    },
+
+    async startRun(goal, roleId) {
+      var res = await fetch(API_BASE + "/api/runs", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ goal: goal, role_id: roleId || null })
+      });
+      var body = await res.json().catch(function () { return {}; });
+      if (!res.ok) throw new Error(body.detail || ("could not start a run (" + res.status + ")"));
+      return body;
+    },
+
     async deleteCandidate(candidateId) {
       if (!LIVE) { await delay(120); return { id: candidateId, deleted: true }; }
       var res = await fetch(API_BASE + "/api/candidates/" + encodeURIComponent(candidateId),

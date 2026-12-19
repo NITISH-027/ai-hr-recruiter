@@ -572,3 +572,38 @@ Deleting one candidate:
 
 The demo candidates this repository seeds are synthetic documents written for the build. They are
 not real people and no real person's data ships with it.
+
+## What makes this an agent
+
+Four properties, each one visible in the run screen and true of the code:
+
+1. **It plans before it acts, and the plan is stored.** `app/agent/planner.py` turns the goal, the
+   rubric and the batch into ordered steps, each carrying the plain-language reason it is there.
+   The plan is written to `run.plan` before the first step executes, so the reviewer can read what
+   it intended as well as what happened. The planner is a function in code: no model is asked what
+   to do.
+2. **It is allowed to skip, and it must say why.** A step with nothing to do records
+   `action=skipped` with the reason ("every file in this batch already has text") and an outcome.
+   The plan row shows `skipped` with that sentence under it. Silence is not an option here.
+3. **It can add a step the plan did not have, and says why it did.** When the batch contains a
+   document that instructs the reader, or a scan with no text layer, the executor inserts
+   `review_flags` or `note_scans` and logs `action=inserted_step` with the reason. The plan shows
+   the step marked "added by the run".
+4. **Every decision is on the record, and the summary names what it did not do.** `run_decision` is
+   append-only (triggers refuse UPDATE and DELETE), `reason` is `NOT NULL` with a non-empty check,
+   and the closing summary carries `did`, `did_not` and `skipped`. A run that cannot say what it
+   left out cannot be checked by the person signing off on it.
+
+It also **asks instead of guessing.** When a criterion's number rests on a list entry, or on an
+implication with nothing explicit behind it, the run stops in `waiting_for_answer` and asks one
+question: the sentence it is about, page and strength, and the two answers with what each would
+mean. `POST /api/runs/{id}/answer` applies the answer as an override on that candidate and resumes
+the run; a written reason with a condition in it also becomes a rule. Three questions at most per
+run - more than that is an interview, not a screening - and the rest are carried to the summary as
+unresolved, each with its reason.
+
+The honest limit: **the loop runs over the batch and the reviewer's corrections, not over its own
+plan.** It does not rewrite the plan mid-run, it does not decide what to do next from what it
+learned, and nothing here is model-driven — the planner is deterministic, and the rules it learns
+from a correction are pattern-extracted in code, not inferred by a model. Calling it an agent is a
+claim about the loop and the record, not about autonomy.
