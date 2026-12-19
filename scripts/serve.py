@@ -24,10 +24,14 @@ def main() -> int:
 
     config = settings()
     if os.environ.get("SHORTLIST_AUTOSEED", "1").strip() != "0":
+        saved_key = os.environ.pop("GEMINI_API_KEY", None)
         try:
             print("bootstrap:", seed_if_empty(replace(config, extractor="stub")))
         except Exception as exc:  # a failed seed must not stop the server starting
             print(f"bootstrap failed, serving anyway: {type(exc).__name__}: {exc}")
+        finally:
+            if saved_key is not None:
+                os.environ["GEMINI_API_KEY"] = saved_key
 
     import uvicorn
 

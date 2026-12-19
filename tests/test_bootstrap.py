@@ -60,3 +60,26 @@ def test_serve_seeds_with_stub_even_when_config_says_gemini(env, monkeypatch):
     assert seen["extractor"] == "stub"
     assert gemini_cfg.extractor == "gemini"
     assert seen["uvicorn_port"] == 8099
+
+
+def test_serve_hides_gemini_key_during_seeding_and_restores_it(env, monkeypatch):
+    import os
+    from dataclasses import replace
+    import uvicorn
+    from scripts import serve
+
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key-123")
+    gemini_cfg = replace(env.settings, extractor="gemini")
+    seen = {}
+
+    def fake_seed(cfg):
+        seen["key_during_seed"] = os.environ.get("GEMINI_API_KEY")
+        return {"seeded": True}
+
+    monkeypatch.setattr("app.config.settings", lambda: gemini_cfg)
+    monkeypatch.setattr("app.bootstrap.seed_if_empty", fake_seed)
+    monkeypatch.setattr(uvicorn, "run", lambda *a, **kw: None)
+
+    assert serve.main() == 0
+    assert seen["key_during_seed"] is None
+    assert os.environ.get("GEMINI_API_KEY") == "test-key-123"
