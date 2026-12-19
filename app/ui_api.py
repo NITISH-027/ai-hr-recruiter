@@ -33,7 +33,7 @@ from pathlib import Path
 from typing import Any
 
 import yaml
-from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, UploadFile
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
@@ -170,10 +170,14 @@ def create_app(settings: Settings | None = None, db: Database | None = None,
     # deploy whose seed never ran serves zeros and the configured reviewer's
     # name instead of erroring into a placeholder greeting. Idempotent, and the
     # seed keeps its own call.
+    db_ready = True
+    db_error: str | None = None
     try:
         database.init_schema()
-    except Exception:  # a locked or unreachable database must not stop the app booting
-        pass
+    except Exception as exc:
+        db_ready = False
+        db_error = f"{type(exc).__name__}: {exc}"
+        print(f"[db] schema initialization failed: {db_error}")
 
     if settings.purge_on_start:
         try:
@@ -195,17 +199,31 @@ def create_app(settings: Settings | None = None, db: Database | None = None,
     )
     app.state.settings = settings
     app.state.db = database
+    app.state.db_ready = db_ready
+    app.state.db_error = db_error
     app.state.transport = transport
     app.state.reviewer = reviewer_name
     app.state.reviewer_id = reviewer_id
     app.state.model = build_model(settings)
 
+    cors_raw = os.environ.get("CORS_ORIGINS", "").strip()
+    allow_origins = ([o.strip() for o in cors_raw.split(",") if o.strip()]
+                     if cors_raw else (["*"] if settings.app_env == "dev" else []))
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=["*"],
-        allow_methods=["GET", "POST", "OPTIONS"],
+        allow_origins=allow_origins,
+        allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
         allow_headers=["*"],
     )
+
+    def _require_ui_auth(request: Request) -> str:
+        require_auth = settings.app_env != "dev" or os.environ.get("UI_REQUIRE_AUTH", "").strip() == "1"
+        if require_auth:
+            auth = request.headers.get("authorization", "")
+            token = auth.split(" ", 1)[1].strip() if auth.lower().startswith("bearer ") else ""
+            if token != settings.review_token:
+                raise HTTPException(status_code=401, detail="review bearer token required")
+        return (request.headers.get("x-reviewer-id") or reviewer_id).strip() or reviewer_id
 
     def _conn():
         with database.tx() as conn:
@@ -529,13 +547,20 @@ def create_app(settings: Settings | None = None, db: Database | None = None,
 
     @app.get("/api/candidates")
     def candidates(filter: str | None = Query(default=None), role: str | None = Query(default=None),
+                   limit: int = Query(default=200, ge=1, le=500), offset: int = Query(default=0, ge=0),
                    conn: Any = Depends(_conn)) -> list[dict]:
-        rows = conn.execute(
-            "SELECT * FROM application WHERE deleted_at IS NULL AND state IN (?,?)",
-            QUEUE_STATES,
-        ).fetchall()
         if role:
-            rows = [row for row in rows if row["role_id"] == role]
+            rows = conn.execute(
+                "SELECT * FROM application WHERE deleted_at IS NULL AND state IN (?,?) AND role_id = ?"
+                " ORDER BY created_at DESC LIMIT ? OFFSET ?",
+                (*QUEUE_STATES, role, limit, offset),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT * FROM application WHERE deleted_at IS NULL AND state IN (?,?)"
+                " ORDER BY created_at DESC LIMIT ? OFFSET ?",
+                (*QUEUE_STATES, limit, offset),
+            ).fetchall()
         out = []
         for row in rows:
             try:
@@ -570,20 +595,15 @@ def create_app(settings: Settings | None = None, db: Database | None = None,
 
     # ------------------------------------------------------------- agent runs
     @app.post("/api/runs", status_code=201)
-    def start_run(payload: dict | None = None, conn: Any = Depends(_conn)) -> dict:
-        """Plan a run over this role's batch, execute it, and return it whole.
-
-        The planner is deterministic: no model is asked what to do. Execution is
-        synchronous because the steps are cheap when the batch is already read,
-        and a run the reviewer has to poll for is a worse demo than one that is
-        simply finished when it answers.
-        """
+    def start_run(payload: dict | None = None, conn: Any = Depends(_conn),
+                  _auth: str = Depends(_require_ui_auth)) -> dict:
+        """Plan a run over this role's batch, execute it, and return it whole."""
         payload = payload or {}
         goal = str(payload.get("goal") or "").strip()
         role_id = str(payload.get("role_id") or "").strip()
         if not role_id:
-            row = conn.execute("SELECT id FROM role ORDER BY id LIMIT 1").fetchone()
-            role_id = row["id"] if row else ""
+            raise HTTPException(status_code=400,
+                                detail="role_id is required: select a specific role before starting a run")
         try:
             run = agent.create_run(conn, role_id=role_id, goal=goal)
         except agent.RunError as exc:
@@ -593,11 +613,18 @@ def create_app(settings: Settings | None = None, db: Database | None = None,
         return agent.execute(conn, run_id=run["id"], model=app.state.model, actor=reviewer_id)
 
     @app.get("/api/runs")
-    def list_runs(conn: Any = Depends(_conn)) -> list[dict]:
-        rows = conn.execute(
-            "SELECT id, role_id, goal, status, created_at, finished_at FROM run"
-            " ORDER BY created_at DESC, rowid DESC LIMIT 20"
-        ).fetchall()
+    def list_runs(role: str | None = Query(default=None), conn: Any = Depends(_conn)) -> list[dict]:
+        if role:
+            rows = conn.execute(
+                "SELECT id, role_id, goal, status, created_at, finished_at FROM run"
+                " WHERE role_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 20",
+                (role,),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT id, role_id, goal, status, created_at, finished_at FROM run"
+                " ORDER BY created_at DESC, rowid DESC LIMIT 20"
+            ).fetchall()
         return [dict(row) for row in rows]
 
     @app.post("/api/runs/{run_id}/reapply")
@@ -682,20 +709,87 @@ def create_app(settings: Settings | None = None, db: Database | None = None,
         except overrides.OverrideError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         rule = overrides.extract_rule(reason, criterion_id, level)
+        preview_only = bool(payload.get("preview_only"))
         saved_rule = None
+        preview_matches: list[dict] = []
         if rule:
-            saved_rule = overrides.save_rule(conn, role_id=application["role_id"], rule=rule,
-                                             source_application_id=candidate_id, reason=reason)
+            role_apps = conn.execute(
+                "SELECT a.id, a.candidate_email, d.text FROM application a"
+                " JOIN document d ON d.id = a.primary_document_id"
+                " WHERE a.deleted_at IS NULL AND a.role_id = ? AND a.id != ?",
+                (application["role_id"], candidate_id),
+            ).fetchall()
+            for r_app in role_apps:
+                if overrides.matches(r_app["text"], rule):
+                    preview_matches.append({
+                        "id": r_app["id"],
+                        "name": _candidate_name(r_app["text"], r_app["candidate_email"]),
+                    })
+            if not preview_only:
+                saved_rule = overrides.save_rule(conn, role_id=application["role_id"], rule=rule,
+                                                 source_application_id=candidate_id, reason=reason)
         after = overrides.effective(conn, application, rubric)
         return {
             "override": override,
-            "rule": saved_rule,
-            "rule_extracted": bool(saved_rule),
-            "rule_note": ("A rule was read from the reason and can be applied to the batch."
-                          if saved_rule else
+            "rule": saved_rule or rule,
+            "rule_extracted": bool(rule),
+            "rule_saved": bool(saved_rule),
+            "preview_matches": preview_matches,
+            "rule_note": ("A rule was read from the reason and is ready for your approval."
+                          if rule else
                           "No rule was read from that reason, so the override stays on this candidate only."),
             "score": {"before": before["score"], "after": after["score"]},
         }
+
+    @app.post("/api/roles/{role_id}/rules", status_code=201)
+    def approve_rule(role_id: str, payload: dict | None = None, conn: Any = Depends(_conn),
+                     _auth: str = Depends(_require_ui_auth)) -> dict:
+        payload = payload or {}
+        rule = payload.get("rule") or {}
+        source_id = str(payload.get("source_application_id") or "").strip()
+        reason = str(payload.get("reason") or "").strip() or "approved reusable rule"
+        if not rule.get("criterion_id") or not rule.get("keyword") or rule.get("kind") not in ("presence", "absence"):
+            raise HTTPException(status_code=400, detail="valid rule (criterion_id, kind, keyword, level) required")
+        saved = overrides.save_rule(conn, role_id=role_id, rule=rule,
+                                    source_application_id=source_id or role_id, reason=reason)
+        return {"rule": saved}
+
+    @app.get("/api/roles/{role_id}/rules")
+    def list_rules(role_id: str, conn: Any = Depends(_conn)) -> list[dict]:
+        return overrides.rules_for(conn, role_id)
+
+    @app.post("/api/roles/{role_id}/rules/{rule_id}/revoke")
+    def revoke_role_rule(role_id: str, rule_id: str, conn: Any = Depends(_conn),
+                         _auth: str = Depends(_require_ui_auth)) -> dict:
+        revoked = overrides.revoke_rule(conn, role_id=role_id, rule_id=rule_id)
+        if revoked is None:
+            raise HTTPException(status_code=404, detail=f"no such rule {rule_id} on role {role_id}")
+        return {"rule": revoked}
+
+    def _draft_is_stale(conn: Any, draft: dict, application_id: str) -> bool:
+        latest_ovr = conn.execute(
+            "SELECT created_at FROM criterion_override WHERE application_id = ?"
+            " ORDER BY created_at DESC LIMIT 1",
+            (application_id,),
+        ).fetchone()
+        if not latest_ovr:
+            return False
+        return str(latest_ovr["created_at"]) > str(draft["created_at"])
+
+    @app.post("/api/candidates/{candidate_id}/draft", status_code=201)
+    def create_candidate_draft(candidate_id: str, conn: Any = Depends(_conn),
+                               _auth: str = Depends(_require_ui_auth)) -> dict:
+        application = _application(conn, candidate_id)
+        if application["state"] in ("quarantined", "needs_ocr"):
+            raise HTTPException(status_code=409, detail=f"cannot create draft in state {application['state']}")
+        card = service.scorecard(conn, candidate_id)
+        rubric = service.rubric_for(conn, application)
+        kind = DRAFT_KIND_PASSING if card["must_have_pass"] else DRAFT_KIND_BLOCKED
+        draft = draft_gate.create_draft(
+            conn, application_id=candidate_id, kind=kind, rubric=rubric,
+            recipient=application["candidate_email"], actor=reviewer_id,
+        )
+        return {"draft": draft}
 
     @app.get("/api/candidates/{candidate_id}/draft")
     def candidate_draft(candidate_id: str, conn: Any = Depends(_conn)) -> dict:
@@ -707,6 +801,14 @@ def create_app(settings: Settings | None = None, db: Database | None = None,
             raise HTTPException(status_code=409,
                                 detail="no draft: this file has no text layer, so there is nothing to write from")
         draft = _latest_draft(conn, candidate_id)
+        sent = None
+        if draft is not None:
+            sent = conn.execute(
+                "SELECT s.sent_at, s.message_id FROM send s JOIN approval a ON a.id = s.approval_id"
+                " WHERE a.draft_id = ? ORDER BY s.sent_at DESC LIMIT 1", (draft["id"],),
+            ).fetchone()
+            if not sent and _draft_is_stale(conn, draft, candidate_id):
+                draft = None
         if draft is None:
             try:
                 card = service.scorecard(conn, candidate_id)
@@ -722,12 +824,11 @@ def create_app(settings: Settings | None = None, db: Database | None = None,
             except ValueError as exc:
                 raise HTTPException(status_code=409, detail=str(exc)) from exc
         document = _document_for(conn, application)
-        # A draft that has already gone out is a fact the page has to draw: the
-        # answer screen must not offer approval for something already sent.
-        sent = conn.execute(
-            "SELECT s.sent_at, s.message_id FROM send s JOIN approval a ON a.id = s.approval_id"
-            " WHERE a.draft_id = ? ORDER BY s.sent_at DESC LIMIT 1", (draft["id"],),
-        ).fetchone()
+        if not sent:
+            sent = conn.execute(
+                "SELECT s.sent_at, s.message_id FROM send s JOIN approval a ON a.id = s.approval_id"
+                " WHERE a.draft_id = ? ORDER BY s.sent_at DESC LIMIT 1", (draft["id"],),
+            ).fetchone()
         return {
             "id": draft["id"],
             "candidate_id": candidate_id,
@@ -780,6 +881,12 @@ def create_app(settings: Settings | None = None, db: Database | None = None,
                 "state": application["state"],
             }
 
+        if _draft_is_stale(conn, draft, application["id"]):
+            raise HTTPException(
+                status_code=409,
+                detail="draft_stale: candidate assessment changed after this draft was created; reload before sending",
+            )
+
         # The hash is the page's proof of what it is looking at. If the stored
         # draft no longer matches it, the page is stale and nothing is sent.
         prefix = _hash_prefix(payload.get("hash"))
@@ -789,13 +896,14 @@ def create_app(settings: Settings | None = None, db: Database | None = None,
                 detail="draft_changed: the draft changed after the page loaded; reload before sending",
             )
 
-        posted_body = payload.get("body")
-        posted_norm = _normalise_body(posted_body) if isinstance(posted_body, str) else ""
-        if posted_norm and posted_norm != _normalise_body(draft["body"]):
-            # the reviewer edited the text in the sheet; the click approves the
-            # edited text, so record the edit first and approve what is on screen
-            draft = draft_gate.update_draft(conn, draft_id=draft["id"], body=posted_norm,
-                                            actor=reviewer_id)
+        if "body" in payload:
+            posted_body = payload.get("body")
+            posted_norm = _normalise_body(posted_body) if isinstance(posted_body, str) else ""
+            if not posted_norm:
+                raise HTTPException(status_code=400, detail="empty_body: cannot send a blank email body")
+            if posted_norm != _normalise_body(draft["body"]):
+                draft = draft_gate.update_draft(conn, draft_id=draft["id"], body=posted_norm,
+                                                actor=reviewer_id)
 
         if not _normalise_body(draft["body"]):
             raise HTTPException(status_code=409, detail="empty_body: there is no text to send")
@@ -1020,7 +1128,20 @@ def create_app(settings: Settings | None = None, db: Database | None = None,
     async def batch_intake(role_id: str = Form(...), files: list[UploadFile] = File(...)) -> dict:
         payloads: list[tuple[str, bytes]] = []
         for upload in files:
-            payloads.append((upload.filename or "resume", await upload.read()))
+            chunks: list[bytes] = []
+            total = 0
+            while True:
+                chunk = await upload.read(1024 * 1024)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > batch.MAX_BYTES:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"{upload.filename or 'resume'} is larger than {batch.MAX_BYTES // (1024 * 1024)} MB",
+                    )
+                chunks.append(chunk)
+            payloads.append((upload.filename or "resume", b"".join(chunks)))
         try:
             job = batch.start_batch(database=database, settings=settings, model=app.state.model,
                                     role_id=role_id, files=payloads)

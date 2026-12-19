@@ -375,6 +375,8 @@ CREATE TABLE IF NOT EXISTS rule (
     level                 integer NOT NULL CHECK (level BETWEEN 0 AND 3),
     source_application_id text NOT NULL,
     reason_excerpt        text NOT NULL,
+    status                text NOT NULL DEFAULT 'active' CHECK (status IN ('active','revoked')),
+    revoked_at            timestamptz,
     created_at            timestamptz NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_rule_role ON rule(role_id, created_at);
@@ -408,3 +410,14 @@ CREATE TABLE IF NOT EXISTS run_memory (
     created_at               timestamptz NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_run_memory_run ON run_memory(run_id);
+
+CREATE TABLE IF NOT EXISTS batch_job (
+    id             uuid PRIMARY KEY,
+    role_id        text NOT NULL,
+    role_name      text NOT NULL,
+    rubric_version text NOT NULL,
+    state          text NOT NULL,
+    payload        jsonb NOT NULL,
+    started_at     timestamptz NOT NULL,
+    finished_at    timestamptz
+);

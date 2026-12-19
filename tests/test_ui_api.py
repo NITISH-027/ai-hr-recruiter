@@ -203,9 +203,8 @@ def test_an_empty_body_is_refused(env, review):
         draft = ui.get(f"/api/candidates/{ids['priya_raman.txt']}/draft").json()
         response = ui.post(f"/api/drafts/{draft['id']}/send",
                            json={"hash": draft["hash"], "body": "   "})
-    assert response.status_code == 200  # an empty posted body falls back to the stored text
-    line = json.loads((env.tmp / "outbox" / "sent.jsonl").read_text().strip().splitlines()[-1])
-    assert line["body"] == draft["body"]
+    assert response.status_code == 400
+    assert "empty_body" in response.json()["detail"]
 
 
 def test_unknown_candidate_is_a_404(env, review):

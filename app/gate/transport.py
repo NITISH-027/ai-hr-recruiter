@@ -29,3 +29,34 @@ class ConsoleTransport:
                 "body": body, "sent_at": iso(), "provider": "console",
             }, sort_keys=True) + "\n")
         return {"provider": "console", "message_id": message_id, "outbox": str(self.outbox)}
+
+
+@dataclass
+class SmtpTransport:
+    host: str
+    port: int
+    sender: str
+    username: str = ""
+    password: str = ""
+    use_tls: bool = True
+
+    def send(self, *, recipient: str, subject: str, body: str) -> dict:
+        import smtplib
+        from email.message import EmailMessage
+
+        msg = EmailMessage()
+        msg["From"] = self.sender
+        msg["To"] = recipient
+        msg["Subject"] = subject
+        msg.set_content(body)
+
+        message_id = "smtp-" + uuid.uuid4().hex
+        msg["Message-ID"] = f"<{message_id}@shortlist.local>"
+
+        with smtplib.SMTP(self.host, self.port, timeout=15) as server:
+            if self.use_tls:
+                server.starttls()
+            if self.username:
+                server.login(self.username, self.password)
+            server.send_message(msg)
+        return {"provider": "smtp", "message_id": message_id, "delivered": True}

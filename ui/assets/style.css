@@ -1008,3 +1008,5 @@ svg{display:block}
 
 .notice{display:flex;align-items:center;justify-content:center;gap:12px;flex-wrap:wrap}
 .notice[hidden]{display:none}
+
+.queue-group{margin:14px 0 4px;font-size:13px;font-weight:600;color:#E9A6FF;letter-spacing:.02em;text-transform:uppercase}

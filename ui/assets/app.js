@@ -16,7 +16,7 @@
   /* the three stat pills are the queue's filters, and each one is exactly the
      set of cards its number counts */
   var FILTERS = {
-    waiting: { label: "Waiting", test: function (c) { return c.status === "waiting"; } },
+    waiting: { label: "Waiting", test: function (c) { return c.status === "waiting" || c.status === "awaiting_review" || c.status === "held"; } },
     blocked: { label: "Blocked", test: function (c) { return !!c.blocked; } },
     draft:   { label: "Draft ready", test: function (c) { return !!c.has_draft; } }
   };
@@ -117,6 +117,11 @@
   }
 
   function goBack() {
+    if (trail.length > 0 && history.length > 1) {
+      trail.pop();
+      history.back();
+      return;
+    }
     var previous = trail.pop();
     if (previous) { show(previous, { silent: true }); return; }
     show(HOME_OF[state.view] || "today", { silent: true });
@@ -136,14 +141,22 @@
     var all = await API.getQueue(null, state.role);
     if (!all) { showOffline(true); return; }
     state.all = all;
+    var extras = await Promise.all([API.getFlags(), API.getUnreadable()]);
+    var flaggedCount = (extras[0] || []).length;
+    var unreadableCount = (extras[1] || []).length;
     var counts = countStates(all);
+    counts.flagged = flaggedCount;
+    counts.unreadable = unreadableCount;
     setCounts(counts);
     syncFilterPills();
     await renderPrimaryAction(counts);
     var runLine = $("#run-line");
     if (runLine) {
-      var runs = (await API.getRuns()) || [];
-      if (runs.length) {
+      var runs = await API.getRuns(state.role);
+      if (runs === null) {
+        runLine.hidden = false;
+        runLine.textContent = "Could not load screening run history.";
+      } else if (runs.length) {
         var r0 = runs[0];
         runLine.hidden = false;
         runLine.innerHTML = 'Latest run: <b>' + esc(r0.status) + "</b> (" + esc(whenLocal(r0.created_at)) +
@@ -214,7 +227,7 @@
       return;
     }
 
-    if (counts.total === 0) {
+    if (counts.total === 0 && !counts.flagged && !counts.unreadable) {
       if (cap) cap.textContent = "Your shortlist starts here.";
       if (head) head.textContent = "Upload resumes to evaluate candidates.";
       if (primary) {
@@ -230,9 +243,18 @@
       return;
     }
 
-    if (counts.waiting > 0) {
+    var extraParts = [];
+    if (counts.flagged) extraParts.push(count(counts.flagged, "flagged document"));
+    if (counts.unreadable) extraParts.push(count(counts.unreadable, "unreadable file"));
+    var extraNote = extraParts.length ? (" Also needing attention: " + extraParts.join(" and ") + ".") : "";
+
+    if (counts.waiting > 0 || counts.flagged > 0 || counts.unreadable > 0) {
       if (cap) cap.textContent = "Waiting on you";
-      if (head) head.textContent = counts.waiting + (counts.waiting === 1 ? " candidate" : " candidates");
+      if (head) {
+        head.textContent = counts.waiting > 0
+          ? counts.waiting + (counts.waiting === 1 ? " candidate" : " candidates")
+          : extraParts.join(" · ");
+      }
       if (primary) {
         primary.textContent = "Open candidate queue \u2192";
         primary.setAttribute("data-nav", "queue");
@@ -241,7 +263,7 @@
       if (add) { add.hidden = false; add.disabled = false; }
       if (why) {
         why.hidden = false;
-        why.textContent = "Review their evidence and screening results.";
+        why.textContent = (counts.waiting > 0 ? "Review their evidence and screening results." : "") + extraNote;
       }
       return;
     }
@@ -320,13 +342,32 @@
     if (anyFilter()) { paintAlmost([]); paintFlags([]); paintUnreadable([]); }
     else renderExtras();
 
-    // Render all filtered candidates in ranked order as a compact, scannable list.
+    // Render all filtered candidates in ranked order; group by role when viewing All roles
     var sorted = list.slice().sort(function (a, b) {
+      if (!state.role && (a.role_name || "") !== (b.role_name || "")) {
+        return String(a.role_name || "").localeCompare(String(b.role_name || ""));
+      }
       var sa = a.score == null ? -1 : a.score;
       var sb = b.score == null ? -1 : b.score;
       return sb - sa;
     });
-    sorted.forEach(appendCard);
+    var distinctRoles = {};
+    sorted.forEach(function (c) { distinctRoles[c.role_name || "Active role"] = true; });
+    var multiRole = !state.role && Object.keys(distinctRoles).length > 1;
+    var lastRole = null;
+    sorted.forEach(function (c) {
+      if (multiRole) {
+        var rName = c.role_name || "Active role";
+        if (rName !== lastRole) {
+          lastRole = rName;
+          var hdr = document.createElement("h3");
+          hdr.className = "queue-group";
+          hdr.textContent = rName + (c.rubric_version ? " · rubric v" + c.rubric_version : "");
+          stack.appendChild(hdr);
+        }
+      }
+      appendCard(c);
+    });
 
     function appendCard(c) {
       var b = document.createElement("button");
@@ -347,7 +388,8 @@
       b.innerHTML =
         '<div class="qcard__top">' +
           '<div><div class="qcard__name">' + esc(c.name) + "</div>" +
-          '<div class="qcard__role">' + esc(c.role_name || "Active role") + "</div></div>" +
+          '<div class="qcard__role">' + esc(c.role_name || "Active role") +
+            (c.rubric_version ? " · v" + esc(c.rubric_version) : "") + "</div></div>" +
           '<div class="qcard__score" title="Rubric points out of 100">' + scoreText + "</div>" +
         "</div>" +
         '<p class="qcard__line">' + esc(c.headline) + "</p>" +
@@ -813,16 +855,9 @@
         var chosen = $("#ovr-criterion");
         var chosenLabel = chosen && chosen.selectedIndex >= 0
           ? chosen.options[chosen.selectedIndex].textContent.split(" \u00b7 ")[0] : criterion;
-        var out = await API.setOverride(id, criterion, level, reason);
-        var kw = (out.rule && out.rule.keyword) ? String(out.rule.keyword).toLowerCase() : "";
-        var likelyMatches = kw
-          ? (state.all || []).filter(function (row) {
-              if (row.id === id) return false;
-              var hay = [row.headline, row.document, (row.evidence || []).join(" ")].join(" ").toLowerCase();
-              var hasKw = hay.indexOf(kw) >= 0;
-              return out.rule.kind === "absence" ? !hasKw : hasKw;
-            })
-          : [];
+        var out = await API.setOverride(id, criterion, level, reason, true);
+        var likelyMatches = out.preview_matches || [];
+        var activeRoleId = state.role || (state.candidateDetail && state.candidateDetail.role) || "";
         if (result) {
           result.hidden = false;
           if (out.rule_extracted && out.rule) {
@@ -832,14 +867,14 @@
             var scopeLine = "Scope: applies across " + count((state.all || []).length, "candidate") +
               " in " + (state.role || (state.candidateDetail && state.candidateDetail.role_name) || "this role") + ".";
             var affectLine = likelyMatches.length
-              ? "Likely affected (" + likelyMatches.length + "): " +
+              ? "Affected candidates (" + likelyMatches.length + "): " +
                 likelyMatches.slice(0, 5).map(function (m) { return esc(m.name); }).join(", ") +
                 (likelyMatches.length > 5 ? "…" : "") + "."
-              : "All candidates in the active batch will be checked against this rule.";
+              : "No other candidates in this role currently match this rule.";
             result.innerHTML =
               "<p><b>" + esc(chosenLabel) + "</b> is now level " + level + " for this candidate.</p>" +
               '<div class="override__preview">' +
-                "<p><b>Reusable rule identified</b></p>" +
+                "<p><b>Reusable rule identified (not yet saved)</b></p>" +
                 "<p>" + esc(ruleLine) + "</p>" +
                 "<p>" + esc(scopeLine) + "</p>" +
                 "<p>" + affectLine + "</p>" +
@@ -853,7 +888,7 @@
             if (keepBtn) {
               keepBtn.addEventListener("click", function () {
                 result.innerHTML = "<p><b>" + esc(chosenLabel) + "</b> is now level " + level +
-                  " for this candidate. The rule was not applied across the batch.</p>";
+                  " for this candidate. No reusable rule was saved.</p>";
               });
             }
             if (applyBtn) {
@@ -861,9 +896,16 @@
                 applyBtn.disabled = true;
                 applyBtn.textContent = "Applying\u2026";
                 try {
-                  var runs = (await API.getRuns()) || [];
+                  var rolesList = (await API.getRoles()) || [];
+                  var targetRole = state.role || (rolesList[0] && rolesList[0].role) || "";
+                  if (!targetRole) {
+                    result.innerHTML = "<p>Select a role before applying a rule across the batch.</p>";
+                    return;
+                  }
+                  await API.approveRule(targetRole, out.rule, id, reason);
+                  var runs = (await API.getRuns(targetRole)) || [];
                   if (!runs.length) {
-                    result.innerHTML = "<p>No run exists yet for this role to reapply across.</p>";
+                    result.innerHTML = "<p>Rule approved and saved for future runs on this role.</p>";
                     return;
                   }
                   var summary = await API.reapplyRules(runs[0].id);
@@ -985,7 +1027,12 @@
   }
 
   async function renderRun() {
-    var runs = (await API.getRuns()) || [];
+    var runs = await API.getRuns(state.role);
+    if (runs === null) {
+      paintRun(null, {});
+      if ($("#run-empty-copy")) $("#run-empty-copy").textContent = "Could not load runs from the server.";
+      return null;
+    }
     var run = runs.length ? await API.getRun(runs[0].id) : null;
     paintRun(run, await runNames());
     return run;
@@ -1090,10 +1137,20 @@
     if (!start) return;
     start.addEventListener("click", async function () {
       var line = $("#run-line");
+      var targetRole = state.role;
+      if (!targetRole) {
+        var roles = (await API.getRoles()) || [];
+        if (roles.length === 1) targetRole = roles[0].role;
+        else {
+          if (line) { line.hidden = false; line.textContent = "Select a specific role before starting a screening run."; }
+          if ($("#today-role-select")) $("#today-role-select").focus();
+          return;
+        }
+      }
       start.disabled = true;
       if (line) { line.hidden = false; line.textContent = "Planning and running\u2026"; }
       try {
-        var run = await API.startRun(RUN_GOAL, state.role);
+        var run = await API.startRun(RUN_GOAL, targetRole);
         paintRun(run, await runNames());
         if (line) line.textContent = "A run finished. Open it to see the plan and the decisions.";
         show("run");
@@ -1136,6 +1193,14 @@
         panel.hidden = true;
         open.hidden = false;
         open.focus();
+        return;
+      }
+      if (e.key === "Tab") {
+        var focusable = $$("button:not([disabled])", panel);
+        if (!focusable.length) return;
+        var first = focusable[0], last = focusable[focusable.length - 1];
+        if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+        else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
       }
     });
     if (yes) yes.addEventListener("click", async function () {

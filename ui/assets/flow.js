@@ -264,7 +264,8 @@
 
   function readCriteria() {
     return $$("#crits .crit").map(function (row, index) {
-      var source = state.proposal.rubric.criteria[index] || {};
+      var origIdx = row.dataset.index != null ? parseInt(row.dataset.index, 10) : index;
+      var source = state.proposal.rubric.criteria[origIdx] || {};
       return Object.assign({}, source, {
         label: $(".crit__label", row).value.trim(),
         weight: parseInt($(".crit__weight", row).value, 10) || 0,

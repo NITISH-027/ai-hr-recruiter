@@ -27,8 +27,8 @@ from .timeutil import iso
 MAX_FILES = 40
 MAX_BYTES = 15 * 1024 * 1024
 
-STATES = ("queued", "reading", "extracting", "scoring", "drafting", "done", "duplicate", "error")
-DONE_STATES = ("done", "duplicate", "error")
+STATES = ("queued", "reading", "extracting", "scoring", "drafting", "done", "duplicate", "needs_ocr", "flagged", "error")
+DONE_STATES = ("done", "duplicate", "needs_ocr", "flagged", "error")
 
 
 @dataclass
@@ -132,6 +132,10 @@ def _process(database: Database, settings: Settings, model: Any, job: BatchJob,
             with database.tx() as conn:
                 outcome = service.run_extraction(conn, application_id=result.application_id,
                                                  rubric=rubric, model=model, actor="batch-upload")
+            if outcome.get("quarantined"):
+                _set(item, "flagged", application_id=result.application_id,
+                     error="Document flagged: contains instruction-like text.")
+                continue
             _set(item, "scoring", claims=len(outcome.get("claims") or []))
 
             with database.tx() as conn:
@@ -154,6 +158,8 @@ def _process(database: Database, settings: Settings, model: Any, job: BatchJob,
             if result.deduplicated:
                 _set(item, "duplicate", score=scored["score"], blocked_by=scored["blocked_by"],
                      must_have_pass=scored["must_have_pass"])
+        except service.InjectionBlocked as exc:
+            _set(item, "flagged", application_id=item.application_id, error=str(exc)[:400])
         except (IntakeError, UnknownRole, service.ServiceError) as exc:
             _set(item, "error", error=str(exc)[:400])
         except Exception as exc:  # a bad PDF should not stop the batch
@@ -162,6 +168,22 @@ def _process(database: Database, settings: Settings, model: Any, job: BatchJob,
     with _LOCK:
         job.state = "finished"
         job.finished_at = iso()
+        # Keep in-memory map bounded by pruning old finished jobs beyond 50 entries
+        if len(_JOBS) > 50:
+            finished_ids = [jid for jid, j in _JOBS.items() if j.state == "finished" and jid != job.id]
+            for jid in finished_ids[:-50]:
+                _JOBS.pop(jid, None)
+    try:
+        import json as _json
+        with database.tx() as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO batch_job (id, role_id, role_name, rubric_version, state, payload, started_at, finished_at)"
+                " VALUES (?,?,?,?,?,?,?,?)",
+                (job.id, job.role_id, job.role_name, job.rubric_version, job.state,
+                 _json.dumps(job.as_dict()), job.started_at, job.finished_at),
+            )
+    except Exception:
+        pass
 
 
 def start_batch(*, database: Database, settings: Settings, model: Any, role_id: str,

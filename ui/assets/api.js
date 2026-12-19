@@ -209,14 +209,25 @@
       }
     },
 
-    async setOverride(candidateId, criterion, level, reason) {
+    async setOverride(candidateId, criterion, level, reason, previewOnly) {
       var res = await fetch(API_BASE + "/api/candidates/" + encodeURIComponent(candidateId) + "/override", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ criterion: criterion, level: level, reason: reason })
+        body: JSON.stringify({ criterion: criterion, level: level, reason: reason, preview_only: !!previewOnly })
       });
       var body = await res.json().catch(function () { return {}; });
       if (!res.ok) throw new Error(body.detail || ("could not save the override (" + res.status + ")"));
+      return body;
+    },
+
+    async approveRule(roleId, rule, sourceApplicationId, reason) {
+      var res = await fetch(API_BASE + "/api/roles/" + encodeURIComponent(roleId) + "/rules", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ rule: rule, source_application_id: sourceApplicationId || "", reason: reason || "" })
+      });
+      var body = await res.json().catch(function () { return {}; });
+      if (!res.ok) throw new Error(body.detail || ("could not approve rule (" + res.status + ")"));
       return body;
     },
 
@@ -229,9 +240,15 @@
       return body;
     },
 
-    async getRuns() {
+    async getRuns(roleId) {
       if (!LIVE) return [];
-      try { return (await request("/api/runs")) || []; } catch (e) { return []; }
+      try {
+        var qs = roleId ? ("?role=" + encodeURIComponent(roleId)) : "";
+        return (await request("/api/runs" + qs)) || [];
+      } catch (e) {
+        API.lastError = e.message;
+        return null;
+      }
     },
 
     async answerQuestion(runId, questionId, answer, text) {
@@ -389,13 +406,13 @@
     async getFlags() {
       if (!LIVE) return [];
       try { return await request("/api/flags"); }
-      catch (e) { console.warn("[api] flags failed:", e.message); return []; }
+      catch (e) { console.warn("[api] flags failed:", e.message); API.lastError = e.message; return null; }
     },
 
     async getUnreadable() {
       if (!LIVE) return [];
       try { return await request("/api/unreadable"); }
-      catch (e) { console.warn("[api] unreadable failed:", e.message); return []; }
+      catch (e) { console.warn("[api] unreadable failed:", e.message); API.lastError = e.message; return null; }
     },
 
     async dismissFlag(candidateId, reason) {

@@ -92,10 +92,24 @@ def ingest(
     existing_doc = conn.execute("SELECT * FROM document WHERE sha256 = ?", (sha,)).fetchone()
     if existing_doc:
         row = conn.execute(
-            "SELECT application_id FROM application_document WHERE document_id = ? ORDER BY rowid LIMIT 1",
-            (existing_doc["id"],),
+            "SELECT ad.application_id FROM application_document ad"
+            " JOIN application a ON a.id = ad.application_id"
+            " WHERE ad.document_id = ? AND a.role_id = ? AND a.deleted_at IS NULL"
+            " ORDER BY a.created_at LIMIT 1",
+            (existing_doc["id"], role_id),
         ).fetchone()
-        application_id = row["application_id"] if row else _open_application(
+        if row:
+            return IntakeResult(
+                application_id=row["application_id"],
+                document_id=existing_doc["id"],
+                sha256=sha,
+                filename=existing_doc["filename"],
+                role_id=role_id,
+                rubric_version=rubric.version,
+                deduplicated=True,
+                duplicate_reason="sha256",
+            )
+        application_id = _open_application(
             conn, role_id=role_id, rubric=rubric, document_id=existing_doc["id"], email=email, actor=actor
         )
         return IntakeResult(
@@ -105,8 +119,7 @@ def ingest(
             filename=existing_doc["filename"],
             role_id=role_id,
             rubric_version=rubric.version,
-            deduplicated=True,
-            duplicate_reason="sha256",
+            deduplicated=False,
         )
 
     document_id = str(uuid.uuid4())
@@ -142,10 +155,14 @@ def ingest(
                 "INSERT OR IGNORE INTO application_document (application_id, document_id) VALUES (?,?)",
                 (application_id, document_id),
             )
+            conn.execute(
+                "UPDATE application SET primary_document_id = ?, updated_at = ? WHERE id = ?",
+                (document_id, iso(), application_id),
+            )
             audit.record(
                 conn, actor=actor, actor_role="worker", action="document_attached",
                 entity_type="application", entity_id=application_id,
-                after={"document_id": document_id, "reason": "same candidate email"},
+                after={"document_id": document_id, "reason": "updated candidate resume"},
             )
 
     if application_id is None:

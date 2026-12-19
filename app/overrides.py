@@ -181,7 +181,21 @@ def save_rule(conn: Any, *, role_id: str, rule: dict, source_application_id: str
 
 def rules_for(conn: Any, role_id: str) -> list[dict]:
     return [dict(r) for r in conn.execute(
-        "SELECT * FROM rule WHERE role_id = ? ORDER BY created_at", (role_id,)).fetchall()]
+        "SELECT * FROM rule WHERE role_id = ? AND COALESCE(status, 'active') = 'active' ORDER BY created_at",
+        (role_id,),
+    ).fetchall()]
+
+
+def revoke_rule(conn: Any, *, role_id: str, rule_id: str) -> dict | None:
+    row = conn.execute("SELECT * FROM rule WHERE id = ? AND role_id = ?", (rule_id, role_id)).fetchone()
+    if row is None:
+        return None
+    now = iso()
+    conn.execute("UPDATE rule SET status = 'revoked', revoked_at = ? WHERE id = ?", (now, rule_id))
+    out = dict(row)
+    out["status"] = "revoked"
+    out["revoked_at"] = now
+    return out
 
 
 def overrides_for(conn: Any, application_id: str) -> dict[str, dict]:
