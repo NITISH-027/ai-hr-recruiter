@@ -1,0 +1,159 @@
+# Rubric: Senior Backend Engineer (Python), payments domain.
+# Written by the recruiter, versioned in git. Editing any weight or ladder line
+# means a version bump, a CHANGELOG line, and a calibration re-run.
+role: senior-backend-engineer-python
+name: Senior Backend Engineer (Python)
+version: 1.0.0
+effective_from: 2026-12-19
+retired: false
+domain: payments
+changelog: |
+  1.0.0  2026-12-19  Initial rubric. Eight criteria, weights agreed with the
+                     recruiter, sum 100. Two must-haves: production Python and
+                     API design.
+
+criteria:
+  - id: BE-PY-PROD
+    label: Production Python experience
+    weight: 20
+    must_have: true
+    ladder:
+      0: no evidence
+      1: listed only
+      2: explicit Python service work
+      3: explicit Python service work, 36+ months
+    look_for: [python, service, production]
+    signals: [python, service, backend, fastapi, django, flask, microservice]
+    rule:
+      kind: evidence
+      level3_min_months: 36
+    question: >-
+      You show Python work. Walk me through one service you owned: what it did,
+      what traffic it carried, and how long you ran it.
+
+  - id: BE-API
+    label: API and service design
+    weight: 15
+    must_have: true
+    ladder:
+      0: no evidence
+      1: listed only
+      2: endpoint or schema design described
+      3: design described with the trade-off or the versioning decision
+    look_for: [api, endpoint, schema]
+    signals: [api, endpoint, rest, graphql, contract, idempotent, versioning]
+    rule:
+      kind: evidence
+      level3_keywords: [versioning, versioned, trade-off, tradeoff, schema design, idempot, public api, contract]
+    question: >-
+      Describe an API you designed. What did the contract look like, and what
+      trade-off did you make that you would make differently now?
+
+  - id: BE-DB
+    label: Postgres and data modelling
+    weight: 12
+    must_have: false
+    ladder:
+      0: no evidence
+      1: listed only
+      2: schema, query or migration work named
+      3: schema design, migration or query plan work with the decision behind it
+    look_for: [postgres, sql, database, schema, migration]
+    signals: [postgres, postgresql, sql, database, schema, query, migration, indexing, redis]
+    rule:
+      kind: evidence
+      level3_keywords: [migration, schema design, index, query plan, normalis, normaliz, partition]
+    question: >-
+      Tell me about a schema or migration you owned. What did the data model
+      look like, and what would have broken first at ten times the volume?
+
+  - id: BE-TEST
+    label: Testing practice
+    weight: 10
+    must_have: false
+    ladder:
+      0: no evidence
+      1: listed only
+      2: a testing approach or a specific testing change named
+      3: strategy, coverage or a testing change with its outcome stated
+    look_for: [test, testing, pytest, coverage]
+    signals: [test, tests, testing, pytest, coverage, integration test, unit test]
+    rule:
+      kind: evidence
+      level3_keywords: [coverage, test suite, integration test, contract test, flaky]
+    question: >-
+      What does your test suite look like on the last service you shipped, and
+      which test caught a bug that would otherwise have reached production?
+
+  - id: BE-DEPLOY
+    label: Deployment and operations
+    weight: 8
+    must_have: false
+    ladder:
+      0: no evidence
+      1: listed only
+      2: deployment, CI or operations work named
+      3: the operational decision or incident is described
+    look_for: [deploy, docker, ci, kubernetes, monitoring]
+    signals: [deploy, deployment, docker, kubernetes, ci, cd, aws, gcp, monitoring, incident, on-call, terraform]
+    rule:
+      kind: evidence
+      level3_keywords: [incident, on-call, on call, monitoring, terraform]
+    question: >-
+      Describe the last production incident you were on call for. What did you
+      change afterwards so it could not happen the same way again?
+
+  - id: BE-DOMAIN
+    label: Domain fit
+    weight: 10
+    must_have: false
+    ladder:
+      0: no evidence
+      1: listed only
+      2: work in the same problem space named
+      3: work in the same problem space with scale or outcome stated
+    look_for: [payments, billing, ledger, checkout]
+    signals: [payments, payment, billing, ledger, checkout, fintech, settlement, invoicing]
+    rule:
+      kind: evidence
+      level3_min_months: 12
+    question: >-
+      What did you learn about money movement that a good backend engineer
+      outside payments would not know?
+
+  - id: BE-OWN
+    label: Ownership and seniority
+    weight: 15
+    must_have: false
+    ladder:
+      0: no evidence
+      1: listed only
+      2: ownership or leadership claimed with detail
+      3: leading, deciding or owning an outcome, with the outcome stated
+    look_for: [led, owned, mentored, managed, architected]
+    signals: [led, owned, mentor, managed, architected, drove, decided, lead]
+    rule:
+      kind: evidence
+      level3_keywords: [led, owned, mentored, managed, drove, decided, architected, hired]
+    question: >-
+      Tell me about a decision you made that you did not have authority to make.
+      Who did you have to bring with you, and how did it land?
+
+  - id: BE-WRITE
+    label: Written communication
+    weight: 10
+    must_have: false
+    ladder:
+      0: no evidence
+      1: at least one specific claim in the document
+      2: a specific claim carrying a number or a named system
+      3: several specific claims carrying numbers or named systems
+    look_for: [documented, design doc, wrote]
+    signals: [documented, design doc, wrote, documentation, rfc, readme]
+    rule:
+      kind: document_metric
+      level3_min_metric_claims: 2
+      level2_min_metric_claims: 1
+    question: >-
+      This role writes design documents. Talk me through the last one you wrote:
+      who read it, and what changed because of it.

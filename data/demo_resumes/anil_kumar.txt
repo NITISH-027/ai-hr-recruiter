@@ -1,0 +1,18 @@
+ANIL KUMAR
+NOTE: synthetic sample resume, generated for this demo. Not a real person.
+Email: anil.kumar@example.com | Phone: +91 90000 77777 | Location: Bengaluru, India
+
+Summary
+Platform engineer with five years of Python automation and Kubernetes.
+
+Skills: Python, Kubernetes, Terraform, GitHub Actions, Postgres
+
+Experience
+Platform Engineer, Orbit Cloud, 2021 to 2026
+Wrote Python automation for cluster upgrades, used by 40 engineers.
+Ran the CI/CD pipeline in GitHub Actions and moved 30 services to Kubernetes.
+Built monitoring with Prometheus and led the incident review process.
+Managed a team of two.
+
+Education
+B.E. Electronics, 2020

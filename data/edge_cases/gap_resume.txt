@@ -1,0 +1,21 @@
+DIVYA MENON
+NOTE: synthetic sample resume, generated for this demo. Not a real person.
+Email: divya.menon@example.com | Phone: +91 90000 44117 | Location: Chennai, India
+
+Summary
+Backend engineer with eight years of Python and payments work.
+
+Experience
+Senior Backend Engineer, Payline Systems, Jan 2017 to Aug 2019
+Owned the Python settlement service for two years, moving 300,000 payments a day.
+Designed the public API that three partner banks integrated against, including its versioning.
+Led the migration of the transaction schema to Postgres with zero downtime.
+
+Senior Backend Engineer, Clearwater Billing, Nov 2021 to Dec 2026
+Built the billing service in Python that invoices 40,000 businesses a month.
+Wrote the incident review after the duplicate-charge outage and the monitoring that caught the next one in four minutes.
+Mentored two engineers and ran the design review for the team.
+Documented the ledger reconciliation design in an RFC read by 25 people.
+
+Education
+B.E. Computer Science, 2016
