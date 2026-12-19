@@ -140,10 +140,23 @@
     var counts = countStates(all);
     $("#today-caption").textContent = greeting() + ", " + t.reviewer + ".";
     $("#today-headline").textContent =
-      counts.waiting + (counts.waiting === 1 ? " candidate needs you." : " candidates need you.");
+      counts.waiting + (counts.waiting === 1 ? " candidate needs review." : " candidates need review.");
     setCounts(counts);
     syncFilterPills();
     await renderPrimaryAction();
+    var runLine = $("#run-line");
+    if (runLine) {
+      var runs = (await API.getRuns()) || [];
+      if (runs.length) {
+        var r0 = runs[0];
+        runLine.hidden = false;
+        runLine.innerHTML = 'Latest run: <b>' + esc(r0.status) + "</b> (" + esc(whenLocal(r0.created_at)) +
+          ') · <button class="linkbtn" type="button" data-nav="run">Open run log</button>';
+      } else {
+        runLine.hidden = false;
+        runLine.textContent = "No screening run recorded yet.";
+      }
+    }
   }
 
   async function syncRoleSelectors(roles) {
@@ -160,6 +173,17 @@
       el.innerHTML = optsHtml;
       el.value = state.role || "";
     });
+    var rubricNote = $("#queue-rubric-note");
+    if (rubricNote) {
+      var activeRole = state.role
+        ? roles.filter(function (r) { return r.role === state.role; })[0]
+        : (roles.length === 1 ? roles[0] : null);
+      rubricNote.textContent = activeRole
+        ? "Rubric: " + (activeRole.name || activeRole.role) + " v" + (activeRole.version || "1.0.0") +
+          " · " + (activeRole.criteria || 0) + " criteria · " + (activeRole.must_haves || 0) +
+          " must-haves · Scores are rubric points (0–100), not hiring probability."
+        : "Showing all roles · Scores are rubric points (0–100), not hiring probability.";
+    }
   }
 
   /* Without a rubric there is nothing to score against, so the lead action is the
@@ -272,22 +296,29 @@
       b.className = "qcard" + (isAct ? " is-active" : "");
       if (isAct) b.setAttribute("aria-current", "true");
       b.dataset.id = c.id;
-      var scoreText = (c.score == null) ? "—" : fmt(c.score);
+      var scoreText = (c.score == null) ? "—" : fmt(c.score) + "/100";
       var pct = (c.score == null) ? 0 : fmt(c.score);
+      var critList = c.criteria || [];
+      var gapCount = critList.filter(function (k) { return k.gap; }).length;
+      var evCount = critList.length - gapCount;
+      var evSummary = critList.length
+        ? evCount + " evidenced" + (gapCount ? " · " + gapCount + " missing" : "")
+        : "";
       b.style.setProperty("--v", pct + "%");
       b.innerHTML =
         '<div class="qcard__top">' +
           '<div><div class="qcard__name">' + esc(c.name) + "</div>" +
-          '<div class="qcard__role">' + esc(c.role_name || "Senior Backend Engineer") + "</div></div>" +
-          '<div class="qcard__score">' + scoreText + "</div>" +
+          '<div class="qcard__role">' + esc(c.role_name || "Active role") + "</div></div>" +
+          '<div class="qcard__score" title="Rubric points out of 100">' + scoreText + "</div>" +
         "</div>" +
         '<p class="qcard__line">' + esc(c.headline) + "</p>" +
         '<div class="qcard__foot">' +
           (c.blocked
-            ? '<span class="tag tag--blocked">Blocked' +
+            ? '<span class="tag tag--blocked">Must-have blocked' +
               (c.blocked_by && c.blocked_by.length ? ": " + esc(c.blocked_by.join(", ")) : "") + "</span>"
-            : '<span class="tag tag--ok">Above the line</span>') +
-          (c.has_draft ? '<span class="tag"><i></i>Draft ready</span>' : "") +
+            : '<span class="tag tag--ok">Must-haves passed</span>') +
+          (evSummary ? '<span class="tag">' + esc(evSummary) + "</span>" : "") +
+          (c.has_draft ? '<span class="tag"><i></i>Email ready</span>' : "") +
           '<span class="tag">' + esc(c.document) + "</span>" +
           '<span class="qcard__open">Review evidence \u2192</span>' +
         "</div>" +
@@ -573,8 +604,9 @@
       if (meta) meta.hidden = false;
       if (body) body.hidden = false;
       if (send) { send.hidden = false; send.disabled = false; send.textContent = "Approve & send"; }
-      $("#sheet-to").textContent = d.to_name;
+      $("#sheet-to").textContent = d.to_name || (c && c.name) || "";
       $("#sheet-mail").textContent = d.to_email;
+      if ($("#sheet-role-name")) $("#sheet-role-name").textContent = (c && c.role_name) || state.role || "Active role";
       $("#sheet-subject").textContent = d.subject;
       body.innerHTML = String(d.body).split(/\n{2,}/).map(function (p) {
         return "<p>" + esc(p).replace(/\n/g, "<br>") + "</p>";
@@ -744,18 +776,22 @@
         if (result) {
           result.hidden = false;
           if (out.rule_extracted && out.rule) {
-            var ruleLine = "Rule preview: when a document " +
+            var ruleLine = "Meaning: when a resume " +
               (out.rule.kind === "absence" ? "does not mention " : "mentions ") +
               "\u201c" + out.rule.keyword + "\u201d, set " + chosenLabel + " to level " + out.rule.level + ".";
+            var scopeLine = "Scope: applies across " + count((state.all || []).length, "candidate") +
+              " in " + (state.role || (state.candidateDetail && state.candidateDetail.role_name) || "this role") + ".";
             var affectLine = likelyMatches.length
-              ? "May affect " + count(likelyMatches.length, "other candidate") + ": " +
+              ? "Likely affected (" + likelyMatches.length + "): " +
                 likelyMatches.slice(0, 5).map(function (m) { return esc(m.name); }).join(", ") +
                 (likelyMatches.length > 5 ? "…" : "") + "."
               : "All candidates in the active batch will be checked against this rule.";
             result.innerHTML =
               "<p><b>" + esc(chosenLabel) + "</b> is now level " + level + " for this candidate.</p>" +
               '<div class="override__preview">' +
-                "<p><b>" + esc(ruleLine) + "</b></p>" +
+                "<p><b>Reusable rule identified</b></p>" +
+                "<p>" + esc(ruleLine) + "</p>" +
+                "<p>" + esc(scopeLine) + "</p>" +
                 "<p>" + affectLine + "</p>" +
                 '<div class="override__act">' +
                   '<button class="ghost ghost--sm" id="ovr-apply-batch" type="button">Approve &amp; apply rule to batch</button>' +
@@ -834,9 +870,26 @@
       '<div class="plan__detail">' + esc(step.detail || st) + "</div></li>";
   }
 
+  var ACTION_LABELS = {
+    planned: "Plan created",
+    withheld: "Step withheld",
+    carried_forward: "Memory carried forward",
+    plan_rejected: "Fallback plan used",
+    inserted_step: "Step added",
+    reviewed_no_defect: "Quality check passed",
+    revised: "Shortlist revised",
+    summarised: "Run summary",
+    requested_ocr: "OCR requested",
+    recovered_ocr: "Text recovered via OCR",
+    escalated: "Escalated for review",
+    superseded: "Prior draft superseded",
+    replanned: "Plan updated mid-run"
+  };
+
   function logMarkup(row) {
+    var actionLabel = ACTION_LABELS[row.action] || row.action;
     return '<div class="log__row"><div class="log__step">' + esc(row.step) + "</div>" +
-      '<div><div class="log__action">' + esc(row.action) + "</div>" +
+      '<div><div class="log__action">' + esc(actionLabel) + "</div>" +
         '<p class="log__reason">' + esc(row.reason) + "</p>" +
         (row.outcome ? '<p class="log__outcome">' + esc(row.outcome) + "</p>" : "") +
       "</div></div>";

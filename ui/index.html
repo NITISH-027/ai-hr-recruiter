@@ -62,19 +62,15 @@
         <div class="statrow" role="group" aria-label="Filter the queue">
           <button class="pill stat" type="button" data-filter="waiting" aria-pressed="false">
             <span class="stat__icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 7.6v4.6l3 1.9"/></svg></span>
-            <b id="stat-waiting">—</b><span>waiting</span>
+            <b id="stat-waiting">—</b><span>waiting review</span>
           </button>
           <button class="pill stat" type="button" data-filter="blocked" aria-pressed="false">
             <span class="stat__icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="5" y="10.6" width="14" height="9.4" rx="2.6"/><path d="M8.4 10.6V8.2a3.6 3.6 0 0 1 7.2 0v2.4"/></svg></span>
-            <b id="stat-blocked">—</b><span>blocked</span>
+            <b id="stat-blocked">—</b><span>must-have blocked</span>
           </button>
           <button class="pill stat" type="button" data-filter="draft" aria-pressed="false">
             <span class="stat__icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 20h4.2L19 9.2 14.8 5 4 15.8V20Z"/><path d="M13.4 6.4l4.2 4.2"/></svg></span>
-            <b id="stat-drafts">—</b><span>draft</span>
-          </button>
-          <button class="pill stat stat--new" type="button" data-nav="role">
-            <span class="stat__icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></span>
-            <b>New</b><span>role</span>
+            <b id="stat-drafts">—</b><span>emails ready</span>
           </button>
         </div>
       <div class="rolebar" id="today-rolebar">
@@ -94,8 +90,8 @@
         </form>
       </div>
       <p class="tiny actions-note" id="action-note" role="status" hidden></p>
-      <p class="runline"><button class="linkbtn" id="start-run" type="button">Run the batch with a plan</button>
-        <span class="tiny" id="run-line" hidden></span></p>
+      <p class="runline"><button class="linkbtn" id="start-run" type="button">Screen batch with agent</button>
+        <span class="tiny" id="run-line"></span></p>
       <div class="homebar" aria-hidden="true"></div>
     </div>
   </section>
@@ -119,7 +115,8 @@
         <select class="rolebar__select" id="queue-role-select" aria-label="Filter queue by role"></select>
       </div>
 
-      <p class="caption caption--lead" id="queue-caption">Ranked by evidence</p>
+      <p class="caption caption--lead" id="queue-caption">Ranked by rubric points</p>
+      <p class="tiny queue-rubric" id="queue-rubric-note"></p>
       <h1 class="headline headline--queue">Waiting on you</h1>
 
       <form class="filterbox filterbox--queue" id="queue-filter" role="search" autocomplete="off">
@@ -190,10 +187,11 @@
       </div>
 
       <div class="override" id="override-zone">
-        <h2 class="subhead">Correct a level</h2>
-        <p class="lede lede--tight">Applies to this candidate immediately. If a reusable rule is read
-          from your reason, you will preview affected candidates and approve before applying it
-          across the batch.</p>
+        <h2 class="subhead">Adjust a criterion level</h2>
+        <p class="lede lede--tight">Change a candidate's criterion level and explain why. This updates their
+          rubric score immediately. If your reason states a general condition (for example,
+          &ldquo;mentions Postgres in production&rdquo;), Shortlist will preview a reusable rule for your
+          approval before applying it to other candidates.</p>
         <div class="override__row">
           <select id="ovr-criterion" aria-label="Criterion"></select>
           <select id="ovr-level" aria-label="Level">
@@ -259,17 +257,17 @@
         <p class="tiny" id="q-status" hidden></p>
       </div>
 
-      <h2 class="subhead">The plan</h2>
-      <p class="lede lede--tight">Written before the first step ran (by Gemini when configured, else
-        deterministic code). Each step says why it is there, and skipped or added steps are marked.</p>
+      <h2 class="subhead">Screening plan</h2>
+      <p class="lede lede--tight">Prepared before screening began. Each step explains why it is
+        included, and any skipped or dynamically added steps are marked.</p>
       <ol class="plan" id="run-plan"></ol>
 
-      <h2 class="subhead">What it decided</h2>
-      <p class="lede lede--tight">One row per action, in order, append-only. The reason is required:
-        a decision without one is a bug.</p>
+      <h2 class="subhead">Decision log</h2>
+      <p class="lede lede--tight">A permanent, chronological audit trail of every screening decision
+        and its rationale.</p>
       <div class="log" id="run-log"></div>
 
-      <h2 class="subhead">What this run did</h2>
+      <h2 class="subhead">Screening summary</h2>
       <div class="resultcard" id="run-result"></div>
     </div>
   </section>
@@ -316,12 +314,14 @@
       </div>
 
       <div class="sheet__meta">
+        <div class="sheet__row"><span>Role</span><b id="sheet-role-name"></b></div>
         <div class="sheet__row"><span>To</span><b id="sheet-to"></b><em id="sheet-mail"></em></div>
         <div class="sheet__row"><span>Subject</span><b id="sheet-subject">Next steps in your application</b></div>
       </div>
 
       <div class="sheet__body" id="sheet-body" contenteditable="true" spellcheck="false" role="textbox" aria-multiline="true" aria-label="Email body"></div>
 
+      <p class="tiny sheet__consequence">Clicking <b>Approve &amp; send</b> authorizes this exact message to be sent to the candidate. No email is ever sent automatically.</p>
       <button class="cta" id="sheet-send" type="button">Approve &amp; send</button>
       <p class="tiny" id="sheet-hash"></p>
     </div>

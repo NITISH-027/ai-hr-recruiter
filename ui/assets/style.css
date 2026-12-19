@@ -1002,3 +1002,6 @@ svg{display:block}
   }
   .mobilenav button.is-active{color:#fff;background:rgba(197,52,254,.2)}
 }
+
+.queue-rubric{margin:-4px 0 10px;text-align:center;color:var(--muted)}
+.sheet__consequence{margin:10px 0 8px;color:var(--muted);line-height:1.45}
